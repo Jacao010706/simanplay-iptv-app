@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/app_config.dart';
 import '../core/release_notes.dart';
 import '../core/update_check.dart';
+import 'license_service.dart';
 
 // Chave para registrar quando o diálogo de migração foi exibido (máx. 1x por dia).
 const _kUltimaMigracao = 'migracao_dialog_last_shown_ms';
@@ -394,7 +395,15 @@ class _MigracaoDialogState extends State<_MigracaoDialog> {
   }
 
   Future<void> _abrirAppNovo() async {
-    try { await _canal.invokeMethod('openApp', {'package': widget.versao.novoApplicationId}); } catch (_) {}
+    try {
+      final code = LicenseService.current?.deviceCode ?? '';
+      final key  = LicenseService.current?.deviceKey  ?? '';
+      await _canal.invokeMethod('openApp', {
+        'package':              widget.versao.novoApplicationId,
+        'migrar_device_code':   code,
+        'migrar_device_key':    key,
+      });
+    } catch (_) {}
   }
 
   Future<void> _removerEsteApp() async {
