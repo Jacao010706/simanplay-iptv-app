@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import java.security.MessageDigest
@@ -70,6 +71,49 @@ class MainActivity : FlutterActivity() {
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("KEEP_ALIVE", e.message, null)
+                        }
+                    }
+                    "canRequestPackageInstalls" -> {
+                        val can = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                            packageManager.canRequestPackageInstalls()
+                        result.success(can)
+                    }
+                    "openInstallUnknownAppsSettings" -> {
+                        try {
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:$packageName"))
+                            } else {
+                                Intent(Settings.ACTION_SECURITY_SETTINGS)
+                            }
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("SETTINGS", e.message, null)
+                        }
+                    }
+                    "openApp" -> {
+                        try {
+                            val pkg = call.argument<String>("package")!!
+                            val intent = packageManager.getLaunchIntentForPackage(pkg)
+                                ?: throw Exception("App não encontrado: $pkg")
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("OPEN_APP", e.message, null)
+                        }
+                    }
+                    "deleteThisApp" -> {
+                        try {
+                            val intent = Intent(Intent.ACTION_DELETE,
+                                Uri.parse("package:$packageName"))
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("DELETE_APP", e.message, null)
                         }
                     }
                     else ->
