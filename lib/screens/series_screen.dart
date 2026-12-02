@@ -5,6 +5,7 @@ import '../models/series.dart';
 import '../models/category.dart';
 import '../services/xtream_service.dart';
 import 'series_detail_screen.dart';
+import '../widgets/grade_capas.dart';
 import '../widgets/tv_focus.dart';
 import '../widgets/tv_search_field.dart';
 
@@ -116,7 +117,6 @@ class _SeriesScreenState extends State<SeriesScreen> {
     }
 
     return Column(children: [
-      // Barra de busca
       Padding(
         padding: const EdgeInsets.all(12),
         child: TvSearchField(
@@ -141,7 +141,6 @@ class _SeriesScreenState extends State<SeriesScreen> {
         ),
       ),
 
-      // Filtros de categoria
       SizedBox(
         height: 38,
         child: ListView.builder(
@@ -176,7 +175,6 @@ class _SeriesScreenState extends State<SeriesScreen> {
 
       const SizedBox(height: 8),
 
-      // Grade de séries
       Expanded(
         child: _filteredSeries.isEmpty
             ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -185,14 +183,7 @@ class _SeriesScreenState extends State<SeriesScreen> {
                 const Text('Nenhuma série encontrada',
                     style: TextStyle(color: Colors.white54)),
               ]))
-            : GridView.builder(
-                padding: const EdgeInsets.all(12),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  childAspectRatio: 0.62,
-                  crossAxisSpacing: 8,
-                  mainAxisSpacing: 8,
-                ),
+            : GradeCapas(
                 itemCount: _filteredSeries.length,
                 itemBuilder: (_, i) => _buildCard(_filteredSeries[i], primary),
               ),
@@ -224,7 +215,6 @@ class _SeriesScreenState extends State<SeriesScreen> {
                 : Center(child: Icon(Icons.video_library,
                     color: primary.withValues(alpha: 0.4), size: 32)),
           ),
-          // Badge de rating
           if (series.rating != null && series.rating! > 0)
             Positioned(top: 4, right: 4, child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
@@ -240,10 +230,7 @@ class _SeriesScreenState extends State<SeriesScreen> {
               ]),
             )),
         ])),
-        const SizedBox(height: 4),
-        Text(series.name,
-            style: const TextStyle(color: Colors.white, fontSize: 11),
-            maxLines: 2, overflow: TextOverflow.ellipsis),
+        GradeCapas.titulo(series.name),
       ]),
     );
   }
