@@ -12,6 +12,8 @@ import '../services/epg_service.dart';
 import '../services/recording_service.dart';
 import 'player_screen.dart';
 import 'recordings_screen.dart';
+import '../widgets/grade_capas.dart';
+import '../widgets/janela_detalhes.dart';
 import '../widgets/tv_focus.dart';
 import '../widgets/tv_search_field.dart';
 import '../widgets/record_options.dart';
@@ -118,13 +120,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   void _showChannelSheet(Channel channel, Color primary) {
-    showModalBottomSheet(
+    // Janela no meio da tela (cabe inteira na TV; ver JanelaDetalhes)
+    showDialog(
       context: context,
-      backgroundColor: const Color(0xFF1a1625),
-      isScrollControlled: true,
-      useSafeArea: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (_) => _ChannelEpgSheet(
         channel: channel,
         session: widget.session,
@@ -296,13 +294,16 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       ]));
     }
     return ListView.builder(
+      // Folga para a borda de foco (3 px + sombra) caber dentro da lista
+      padding: const EdgeInsets.all(6),
       itemCount: channels.length,
       itemBuilder: (_, i) {
         final ch    = channels[i];
         final isFav = _favoriteIds.contains(ch.id);
         final isThisRecording = RecordingService.instance.activeRecording?.channelName == ch.name;
 
-        return InkWell(
+        return RolarAoFocar(child: InkWell(
+          key: ValueKey('canal-${ch.id}'),
           onTap: () => _showChannelSheet(ch, primary),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -346,7 +347,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
               Icon(Icons.chevron_right, color: primary, size: 20),
             ]),
           ),
-        );
+        ));
       },
     );
   }
@@ -561,21 +562,12 @@ class _ChannelEpgSheetState extends State<_ChannelEpgSheet> {
         rs.activeRecording?.channelName == widget.channel.name;
     final otherRec    = rs.isRecording && !isThisRec;
 
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 20, right: 20, top: 20,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-      ),
-      child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start, children: [
-
-        // Handle
-        Center(child: Container(
-          width: 40, height: 4,
-          decoration: BoxDecoration(
-              color: Colors.white24, borderRadius: BorderRadius.circular(2)),
-        )),
-        const SizedBox(height: 16),
+    // Cabe na tela (TV 1920x1080 e 1280x720): cabeçalho e EPG rolam por dentro;
+    // "Assistir" e "Gravar" ficam fixos embaixo, fora da rolagem.
+    return JanelaDetalhes(
+      conteudo: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
 
         // ── Cabeçalho do canal ──────────────────────────────────────────────
         Row(children: [
@@ -719,14 +711,16 @@ class _ChannelEpgSheetState extends State<_ChannelEpgSheet> {
             ]),
           ),
 
-        const SizedBox(height: 20),
-
+        const SizedBox(height: 4),
+      ])),
+      rodape: Column(mainAxisSize: MainAxisSize.min, children: [
         // ── Botões de ação ──────────────────────────────────────────────────
         Row(children: [
           // Assistir
           Expanded(child: SizedBox(
             height: 48,
             child: ElevatedButton.icon(
+              autofocus: true,
               onPressed: widget.onPlay,
               icon: const Icon(Icons.play_arrow, color: Colors.white),
               label: const Text('Assistir',
@@ -777,9 +771,7 @@ class _ChannelEpgSheetState extends State<_ChannelEpgSheet> {
                 style: TextStyle(color: Colors.white54, fontSize: 13)),
           )),
         ],
-
-        const SizedBox(height: 4),
-      ])),
+      ]),
     );
   }
 }

@@ -14,6 +14,16 @@ const _anunciada = VersaoServidor(
   sha256: _sha,
   applicationId: 'com.sofae.app',
 );
+const _shaTV = 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd';
+const _anunciadaComMigracao = VersaoServidor(
+  versionCode: 149,
+  apkUrl: 'https://github.com/Jacao010706/simanplay-iptv-app/releases/download/apk-sofae-149/sofae-simanplay.apk',
+  sha256: _sha,
+  applicationId: 'com.sofae.app',
+  novoApplicationId: 'com.sofae.tv',
+  migrarApkUrl: 'https://github.com/Jacao010706/simanplay-iptv-app/releases/download/apk-sofae-150/sofae-simanplay.apk',
+  migrarSha256: _shaTV,
+);
 
 ApkInfo _baixado({String pkg = 'com.sofae.app', int vc = 132, List<String> certs = const [_cert], String sha = _sha}) =>
     ApkInfo(package: pkg, versionCode: vc, certs: certs, sha256: sha);
@@ -79,5 +89,70 @@ void main() {
   test('lê o mapa do canal nativo', () {
     final a = ApkInfo.fromMap({'package': 'com.sofae.app', 'versionCode': 131, 'certs': ['ABC'], 'sha256': 'DEF'});
     expect([a.package, a.versionCode, a.certs, a.sha256], ['com.sofae.app', 131, ['abc'], 'def']);
+  });
+
+  group('temMigracao', () {
+    test('campos completos e válidos: tem migração', () {
+      expect(temMigracao(_anunciadaComMigracao), isTrue);
+    });
+    test('sem novoApplicationId: não tem', () {
+      const v = VersaoServidor(versionCode: 1, apkUrl: '', sha256: '', applicationId: '',
+          migrarApkUrl: 'https://x/a.apk', migrarSha256: _shaTV);
+      expect(temMigracao(v), isFalse);
+    });
+    test('link sem https: não tem', () {
+      const v = VersaoServidor(versionCode: 1, apkUrl: '', sha256: '', applicationId: '',
+          novoApplicationId: 'com.sofae.tv', migrarApkUrl: 'http://x/a.apk', migrarSha256: _shaTV);
+      expect(temMigracao(v), isFalse);
+    });
+    test('sha256 inválido: não tem', () {
+      const v = VersaoServidor(versionCode: 1, apkUrl: '', sha256: '', applicationId: '',
+          novoApplicationId: 'com.sofae.tv', migrarApkUrl: 'https://x/a.apk', migrarSha256: 'curto');
+      expect(temMigracao(v), isFalse);
+    });
+  });
+
+  group('motivoRecusaMigracao', () {
+    ApkInfo baixadoTV({String pkg = 'com.sofae.tv', List<String> certs = const [_cert], String sha = _shaTV}) =>
+        ApkInfo(package: pkg, versionCode: 150, certs: certs, sha256: sha);
+
+    String? recusaMig(ApkInfo b) =>
+        motivoRecusaMigracao(anunciada: _anunciadaComMigracao, baixado: b);
+
+    test('APK correto: aceita', () {
+      expect(recusaMig(baixadoTV()), isNull);
+    });
+    test('hash diferente: recusa', () {
+      expect(recusaMig(baixadoTV(sha: 'e' * 64)), contains('não confere'));
+    });
+    test('pacote diferente do novoApplicationId: recusa', () {
+      expect(recusaMig(baixadoTV(pkg: 'com.sofae.app')), contains('não é o app esperado'));
+    });
+    test('certificado inválido: recusa', () {
+      expect(recusaMig(baixadoTV(certs: [_outroCert])), contains('chave oficial'));
+    });
+    test('sem certificado: recusa', () {
+      expect(recusaMig(baixadoTV(certs: const [])), contains('chave oficial'));
+    });
+  });
+
+  group('fromJson com campos de migração', () {
+    test('campos presentes são lidos', () {
+      final v = VersaoServidor.fromJson({
+        'version_code': 149, 'apk_url': 'https://x/p.apk', 'sha256': _sha, 'application_id': 'com.sofae.app',
+        'novo_application_id': 'com.sofae.tv', 'migrar_apk_url': 'https://x/tv.apk',
+        'migrar_sha256': _shaTV, 'migrar_mensagem': 'Mude agora', 'migrar_url': 'https://sofae.com.br',
+      });
+      expect(v.novoApplicationId, 'com.sofae.tv');
+      expect(v.migrarSha256, _shaTV);
+      expect(v.migrarMensagem, 'Mude agora');
+      expect(v.migrarUrl, 'https://sofae.com.br');
+    });
+    test('campos ausentes ficam vazios', () {
+      final v = VersaoServidor.fromJson({'version_code': 1, 'apk_url': '', 'sha256': '', 'application_id': ''});
+      expect(v.novoApplicationId, '');
+      expect(v.migrarApkUrl, '');
+      expect(temMigracao(v), isFalse);
+    });
   });
 }

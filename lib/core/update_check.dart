@@ -32,11 +32,24 @@ class VersaoServidor {
   final String sha256;
   final String applicationId;
 
+  // Campos de migração: presentes quando o servidor sabe que este app deve migrar
+  // para um novo packageId. O app atual ignora se não reconhecer; o app ponte usa.
+  final String novoApplicationId; // ex.: "com.sofae.tv"
+  final String migrarApkUrl;      // apk_url do app novo
+  final String migrarSha256;      // sha256 do app novo
+  final String migrarMensagem;    // mensagem customizada (vazio = usa o padrão)
+  final String migrarUrl;         // site do revendedor (fallback)
+
   const VersaoServidor({
     required this.versionCode,
     required this.apkUrl,
     required this.sha256,
     required this.applicationId,
+    this.novoApplicationId = '',
+    this.migrarApkUrl = '',
+    this.migrarSha256 = '',
+    this.migrarMensagem = '',
+    this.migrarUrl = '',
   });
 
   factory VersaoServidor.fromJson(Map<String, dynamic> j) => VersaoServidor(
@@ -44,6 +57,11 @@ class VersaoServidor {
         apkUrl: (j['apk_url'] as String?) ?? '',
         sha256: ((j['sha256'] as String?) ?? '').toLowerCase(),
         applicationId: (j['application_id'] as String?) ?? '',
+        novoApplicationId: (j['novo_application_id'] as String?) ?? '',
+        migrarApkUrl: (j['migrar_apk_url'] as String?) ?? '',
+        migrarSha256: ((j['migrar_sha256'] as String?) ?? '').toLowerCase(),
+        migrarMensagem: (j['migrar_mensagem'] as String?) ?? '',
+        migrarUrl: (j['migrar_url'] as String?) ?? '',
       );
 }
 
@@ -59,6 +77,13 @@ bool deveOferecer(VersaoServidor v, ApkInfo instalado) =>
 /// SHA-256 público do certificado da chave que assina os APKs de todos os revendedores.
 /// O mesmo valor é conferido no build (.github/workflows/build_apk.yml, "Conferir assinatura do APK").
 const certAssinatura = '5b72ee8d7963bf6f53c77c6449c5980a7ac4765cc00ab29dc39440543f10b232';
+
+/// Se o servidor está pedindo migração para um novo packageId.
+/// Válido quando há packageId novo, link https e sha256 de 64 hex.
+bool temMigracao(VersaoServidor v) =>
+    v.novoApplicationId.isNotEmpty &&
+    v.migrarApkUrl.startsWith('https://') &&
+    _hex64.hasMatch(v.migrarSha256);
 
 /// Motivo para NÃO instalar o APK baixado, ou null se está tudo certo.
 String? motivoRecusa({
@@ -87,6 +112,26 @@ String? motivoRecusa({
   }
   if (baixado.versionCode != anunciada.versionCode) {
     return 'A versão do arquivo baixado não é a anunciada. Atualização cancelada.';
+  }
+  return null;
+}
+
+/// Motivo para NÃO instalar o APK de migração (packageId diferente do app instalado),
+/// ou null se está tudo certo. Não verifica versionCode — a migração é para outro pacote.
+String? motivoRecusaMigracao({
+  required VersaoServidor anunciada,
+  required ApkInfo baixado,
+  String certEsperado = certAssinatura,
+}) {
+  if (!_hex64.hasMatch(anunciada.migrarSha256) || baixado.sha256 != anunciada.migrarSha256) {
+    return 'O arquivo baixado não confere (download incompleto ou alterado). Tente novamente.';
+  }
+  if (baixado.package.isEmpty || baixado.package != anunciada.novoApplicationId) {
+    return 'O arquivo baixado não é o app esperado. Instalação cancelada.';
+  }
+  final b = baixado.certs.toSet();
+  if (b.length != 1 || b.first != certEsperado.toLowerCase()) {
+    return 'O arquivo não foi assinado pela chave oficial. Instalação cancelada.';
   }
   return null;
 }

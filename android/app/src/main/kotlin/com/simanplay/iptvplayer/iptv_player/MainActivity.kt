@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import java.security.MessageDigest
@@ -17,6 +18,34 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    // Credenciais recebidas via intent extra quando o app é aberto pelo app ponte
+    private var _migrarCode: String = ""
+    private var _migrarKey:  String = ""
+
+    // Lidos uma vez e removidos do intent: recriar a Activity ou abrir pelos recentes não reaplica
+    private fun _lerExtras(i: android.content.Intent?) {
+        if (i == null) return
+        val doHistorico = i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        val code = i.getStringExtra("migrar_device_code") ?: ""
+        val key  = i.getStringExtra("migrar_device_key")  ?: ""
+        i.removeExtra("migrar_device_code")
+        i.removeExtra("migrar_device_key")
+        if (doHistorico || code.isEmpty() || key.isEmpty()) return
+        _migrarCode = code
+        _migrarKey  = key
+    }
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        _lerExtras(intent)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        _lerExtras(intent)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "primetv/device")
@@ -70,6 +99,61 @@ class MainActivity : FlutterActivity() {
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("KEEP_ALIVE", e.message, null)
+                        }
+                    }
+                    "canRequestPackageInstalls" -> {
+                        val can = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                            packageManager.canRequestPackageInstalls()
+                        result.success(can)
+                    }
+                    "openInstallUnknownAppsSettings" -> {
+                        try {
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:$packageName"))
+                            } else {
+                                Intent(Settings.ACTION_SECURITY_SETTINGS)
+                            }
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("SETTINGS", e.message, null)
+                        }
+                    }
+                    "getMigrarExtras" -> {
+                        val extras = if (_migrarCode.isNotEmpty() && _migrarKey.isNotEmpty())
+                            mapOf("migrar_device_code" to _migrarCode, "migrar_device_key" to _migrarKey)
+                        else null
+                        _migrarCode = ""
+                        _migrarKey  = ""
+                        result.success(extras)
+                    }
+                    "openApp" -> {
+                        try {
+                            val pkg  = call.argument<String>("package")!!
+                            val code = call.argument<String>("migrar_device_code") ?: ""
+                            val key  = call.argument<String>("migrar_device_key")  ?: ""
+                            val intent = packageManager.getLaunchIntentForPackage(pkg)
+                                ?: throw Exception("App não encontrado: $pkg")
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            if (code.isNotEmpty()) intent.putExtra("migrar_device_code", code)
+                            if (key.isNotEmpty())  intent.putExtra("migrar_device_key",  key)
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("OPEN_APP", e.message, null)
+                        }
+                    }
+                    "deleteThisApp" -> {
+                        try {
+                            val intent = Intent(Intent.ACTION_DELETE,
+                                Uri.parse("package:$packageName"))
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("DELETE_APP", e.message, null)
                         }
                     }
                     else ->

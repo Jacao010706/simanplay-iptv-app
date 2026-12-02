@@ -125,9 +125,11 @@ Widget _posterItem(String? url, Color color, double width, double height, VoidCa
         : Icon(Icons.image_not_supported, color: color.withValues(alpha: 0.4)))));
 }
 
-Widget _hList(String title, List items, Color color, VoidCallback onTap, {bool isChannel = false}) {
+double _coverH(Size tela) => tela.height < 500 ? 80.0 : 150.0;
+
+Widget _hList(String title, List items, Color color, VoidCallback onTap, {bool isChannel = false, double coverH = 150.0}) {
   if (items.isEmpty) return const SizedBox.shrink();
-  final h = isChannel ? 70.0 : 150.0;
+  final h = isChannel ? 70.0 : coverH;
   final w = isChannel ? 110.0 : 100.0;
   return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Padding(padding: const EdgeInsets.only(bottom: 8), child: Row(children: [
@@ -557,8 +559,11 @@ class _IBO6Home extends StatelessWidget {
   const _IBO6Home({required this.mv, required this.sr, required this.ch, required this.loading, required this.onNav, required this.p, required this.onLogout, required this.session});
   @override
   Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final isLandscape = size.height < 500;
+    final coverH = _coverH(size);
     return CustomScrollView(slivers: [
-      SliverAppBar(expandedHeight: 280, floating: false, pinned: false, backgroundColor: Colors.transparent,
+      SliverAppBar(expandedHeight: isLandscape ? 0 : 280, floating: false, pinned: false, backgroundColor: Colors.transparent,
         automaticallyImplyLeading: false,
         flexibleSpace: FlexibleSpaceBar(
           collapseMode: CollapseMode.pin,
@@ -594,8 +599,8 @@ class _IBO6Home extends StatelessWidget {
         ? const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
         : Padding(padding: const EdgeInsets.all(16), child: Column(children: [
             _hList('TV ao Vivo', ch, p, () => onNav(1), isChannel: true),
-            _hList('Filmes', mv, const Color(0xFF4b7bff), () => onNav(2)),
-            _hList('Series', sr, const Color(0xFF00c896), () => onNav(3)),
+            _hList('Filmes', mv, const Color(0xFF4b7bff), () => onNav(2), coverH: coverH),
+            _hList('Series', sr, const Color(0xFF00c896), () => onNav(3), coverH: coverH),
           ]))),
     ]);
   }
