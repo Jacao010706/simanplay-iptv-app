@@ -108,6 +108,16 @@ class LicenseService {
   static Future<LicenseState> check() async {
     final prefs = await SharedPreferences.getInstance();
     try {
+      // Se o app foi aberto pelo app ponte (migração), recebe o device_code via intent extra.
+      // Só sobrescreve se o aparelho ainda não tem um código salvo localmente.
+      if (prefs.getString(_kCode) == null) {
+        try {
+          final transferred = await _channel.invokeMethod<String?>('getTransferredCode');
+          if (transferred != null && transferred.isNotEmpty) {
+            await prefs.setString(_kCode, transferred);
+          }
+        } catch (_) {}
+      }
       final code = prefs.getString(_kCode);
       LicenseState st;
       if (code == null || code.isEmpty) {

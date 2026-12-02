@@ -18,6 +18,20 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    // device_code recebido via intent extra quando o app é aberto pelo app ponte (com.sofae.app)
+    private var _transferredDeviceCode: String = ""
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        _transferredDeviceCode = intent?.getStringExtra("device_code") ?: ""
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        val code = intent.getStringExtra("device_code") ?: ""
+        if (code.isNotEmpty()) _transferredDeviceCode = code
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "primetv/device")
@@ -93,12 +107,16 @@ class MainActivity : FlutterActivity() {
                             result.error("SETTINGS", e.message, null)
                         }
                     }
+                    "getTransferredCode" ->
+                        result.success(_transferredDeviceCode.ifEmpty { null })
                     "openApp" -> {
                         try {
                             val pkg = call.argument<String>("package")!!
+                            val code = call.argument<String>("deviceCode") ?: ""
                             val intent = packageManager.getLaunchIntentForPackage(pkg)
                                 ?: throw Exception("App não encontrado: $pkg")
                             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            if (code.isNotEmpty()) intent.putExtra("device_code", code)
                             startActivity(intent)
                             result.success(true)
                         } catch (e: Exception) {

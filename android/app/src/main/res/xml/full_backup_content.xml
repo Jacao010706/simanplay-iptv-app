@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Exclui os dados de identidade do aparelho do backup automático (Android 6–11).
+  Backups restaurados em outro aparelho não devem transferir a licença, pois cada
+  aparelho tem sua própria licença vinculada ao hardware.
+-->
+<full-backup-content>
+    <exclude domain="sharedpref" path="FlutterSharedPreferences.xml"/>
+</full-backup-content>
