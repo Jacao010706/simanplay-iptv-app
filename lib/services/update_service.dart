@@ -396,9 +396,11 @@ class _MigracaoDialogState extends State<_MigracaoDialog> {
   Future<void> _abrirAppNovo() async {
     try {
       final code = LicenseService.current?.deviceCode ?? '';
+      final key  = LicenseService.current?.deviceKey  ?? '';
       await _canal.invokeMethod('openApp', {
-        'package': widget.versao.novoApplicationId,
-        'deviceCode': code,
+        'package':              widget.versao.novoApplicationId,
+        'migrar_device_code':   code,
+        'migrar_device_key':    key,
       });
     } catch (_) {}
   }

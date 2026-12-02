@@ -108,16 +108,27 @@ class LicenseService {
   static Future<LicenseState> check() async {
     final prefs = await SharedPreferences.getInstance();
     try {
-      // Se o app foi aberto pelo app ponte (migração), recebe o device_code via intent extra.
-      // Só sobrescreve se o aparelho ainda não tem um código salvo localmente.
-      if (prefs.getString(_kCode) == null) {
-        try {
-          final transferred = await _channel.invokeMethod<String?>('getTransferredCode');
-          if (transferred != null && transferred.isNotEmpty) {
-            await prefs.setString(_kCode, transferred);
+      // Se o app foi aberto pelo app ponte (migração), recebe code+key via intent extra e chama
+      // /license/adotar para vincular o hw_id à licença existente — substitui qualquer code
+      // local, pois o cliente pode ter aberto o app novo pelo ícone antes da ponte.
+      try {
+        final extras = await _channel.invokeMethod<Map?>('getMigrarExtras');
+        if (extras != null) {
+          final bridgeCode = extras['migrar_device_code']?.toString() ?? '';
+          final bridgeKey  = extras['migrar_device_key']?.toString()  ?? '';
+          if (bridgeCode.isNotEmpty && bridgeKey.isNotEmpty) {
+            final st = await _post('/license/adotar', {
+              'device_code': bridgeCode,
+              'device_key':  bridgeKey,
+              'hw_id':       await _hardwareId(),
+              'platform':    _platform,
+              'app_version': AppConfig.appVersion,
+            });
+            await prefs.setString(_kCode, st.deviceCode);
+            return current = st;
           }
-        } catch (_) {}
-      }
+        }
+      } catch (_) {}
       final code = prefs.getString(_kCode);
       LicenseState st;
       if (code == null || code.isEmpty) {
