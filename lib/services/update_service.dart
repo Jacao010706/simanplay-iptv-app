@@ -10,6 +10,9 @@ import '../core/app_config.dart';
 import '../core/release_notes.dart';
 import '../core/update_check.dart';
 
+// Chave para registrar quando o diálogo de migração foi exibido (máx. 1x por dia).
+const _kUltimaMigracao = 'migracao_dialog_last_shown_ms';
+
 /// Chave global do Navigator: permite mostrar avisos em qualquer tela.
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -118,13 +121,32 @@ class UpdateService {
       if (response.statusCode != 200) return;
 
       final versao = VersaoServidor.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-      if (!deveOferecer(versao, instalado)) return;
       if (!context.mounted) return;
-
-      _showUpdateDialog(context, versao, instalado);
+      if (deveOferecer(versao, instalado)) {
+        _showUpdateDialog(context, versao, instalado);
+      } else if (temMigracao(versao)) {
+        await _mostrarMigracaoSeDevido(context, versao);
+      }
     } catch (_) {
       // Sem Internet, backend indisponível ou build local sem o canal nativo: segue sem interromper
     }
+  }
+
+  static Future<void> _mostrarMigracaoSeDevido(BuildContext ctx, VersaoServidor versao) async {
+    if (Platform.isWindows) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final ultimo = prefs.getInt(_kUltimaMigracao) ?? 0;
+      final agora = DateTime.now().millisecondsSinceEpoch;
+      if (agora - ultimo < const Duration(hours: 24).inMilliseconds) return;
+      await prefs.setInt(_kUltimaMigracao, agora);
+      if (!ctx.mounted) return;
+      showDialog(
+        context: ctx,
+        barrierDismissible: false,
+        builder: (dCtx) => _MigracaoDialog(versao: versao),
+      );
+    } catch (_) {}
   }
 
   static void _showUpdateDialog(BuildContext ctx, VersaoServidor versao, ApkInfo instalado) {
@@ -293,5 +315,233 @@ class _UpdateDialogState extends State<_UpdateDialog> {
             : null,
       ),
     );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Diálogo de migração: instala o app novo (packageId diferente)
+// ---------------------------------------------------------------------------
+
+class _MigracaoDialog extends StatefulWidget {
+  final VersaoServidor versao;
+  const _MigracaoDialog({required this.versao});
+
+  @override
+  State<_MigracaoDialog> createState() => _MigracaoDialogState();
+}
+
+enum _MigStep { confirmacao, semPermissao, baixando, instalando, instalado, erro }
+
+class _MigracaoDialogState extends State<_MigracaoDialog> {
+  _MigStep _step = _MigStep.confirmacao;
+  double _progress = 0;
+  String _erro = '';
+
+  static const _canal = MethodChannel('primetv/device');
+
+  String get _instrucoesFire =>
+      'Configurações › Minha Fire TV › Opções do desenvolvedor › '
+      'Instalar apps desconhecidos › ${AppConfig.appName} › Ligado\n\n'
+      'Em outros Android: Configurações › Aplicativos › '
+      '${AppConfig.appName} › Instalar apps desconhecidos › Permitir';
+
+  Future<void> _instalar() async {
+    try {
+      final pode = await _canal.invokeMethod<bool>('canRequestPackageInstalls') ?? false;
+      if (!pode) {
+        if (mounted) setState(() => _step = _MigStep.semPermissao);
+        return;
+      }
+    } catch (_) {}
+
+    setState(() { _step = _MigStep.baixando; _progress = 0; _erro = ''; });
+    try {
+      final dir = await getTemporaryDirectory();
+      final filePath = '${dir.path}/migracao_novo.apk';
+      final file = File(filePath);
+      if (await file.exists()) await file.delete();
+
+      final dio = Dio();
+      await dio.download(
+        widget.versao.migrarApkUrl,
+        filePath,
+        onReceiveProgress: (recv, total) {
+          if (total > 0 && mounted) setState(() => _progress = recv / total);
+        },
+      );
+
+      if (!mounted) return;
+      setState(() => _step = _MigStep.instalando);
+
+      final baixado = ApkInfo.fromMap(
+          await _canal.invokeMethod('apkInfo', {'path': filePath}) as Map);
+      final motivo = motivoRecusaMigracao(anunciada: widget.versao, baixado: baixado);
+      if (motivo != null) {
+        try { await file.delete(); } catch (_) {}
+        if (mounted) setState(() { _step = _MigStep.erro; _erro = motivo; });
+        return;
+      }
+
+      await _canal.invokeMethod('installApk', {'path': filePath});
+      if (mounted) setState(() => _step = _MigStep.instalado);
+    } catch (e) {
+      if (mounted) setState(() { _step = _MigStep.erro; _erro = 'Falha: $e'; });
+    }
+  }
+
+  Future<void> _abrirConfiguracoes() async {
+    try { await _canal.invokeMethod('openInstallUnknownAppsSettings'); } catch (_) {}
+  }
+
+  Future<void> _abrirAppNovo() async {
+    try { await _canal.invokeMethod('openApp', {'package': widget.versao.novoApplicationId}); } catch (_) {}
+  }
+
+  Future<void> _removerEsteApp() async {
+    try { await _canal.invokeMethod('deleteThisApp'); } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final msg = widget.versao.migrarMensagem.isNotEmpty
+        ? widget.versao.migrarMensagem
+        : 'O Sofae mudou! Instale a versão nova para continuar aproveitando. '
+          'Sua ativação e suas listas continuam.';
+
+    return PopScope(
+      canPop: _step == _MigStep.confirmacao || _step == _MigStep.semPermissao || _step == _MigStep.instalado || _step == _MigStep.erro,
+      child: AlertDialog(
+        backgroundColor: _surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(children: [
+          Icon(_step == _MigStep.instalado ? Icons.check_circle : Icons.system_update_alt,
+              color: _primary),
+          const SizedBox(width: 10),
+          Expanded(child: Text(
+            _step == _MigStep.instalado ? 'App novo instalado!' :
+            _step == _MigStep.baixando  ? 'Baixando...' :
+            _step == _MigStep.instalando ? 'Instalando...' :
+            _step == _MigStep.semPermissao ? 'Permissão necessária' :
+            _step == _MigStep.erro ? 'Erro na instalação' : 'Atualização importante',
+            style: const TextStyle(color: Colors.white, fontSize: 15),
+          )),
+        ]),
+        content: _buildContent(msg),
+        actions: _buildActions(),
+      ),
+    );
+  }
+
+  Widget _buildContent(String msg) {
+    switch (_step) {
+      case _MigStep.confirmacao:
+        return Text(msg, style: const TextStyle(color: Colors.white70, fontSize: 13));
+      case _MigStep.semPermissao:
+        return Text(
+          'Para instalar o app novo, permita que ${AppConfig.appName} instale apps:\n\n$_instrucoesFire',
+          style: const TextStyle(color: Colors.white70, fontSize: 12),
+        );
+      case _MigStep.baixando:
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('${(_progress * 100).toStringAsFixed(0)}%',
+              style: const TextStyle(color: Colors.white70, fontSize: 13)),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: _progress,
+              backgroundColor: Colors.white12,
+              valueColor: const AlwaysStoppedAnimation<Color>(_primary),
+              minHeight: 8,
+            ),
+          ),
+        ]);
+      case _MigStep.instalando:
+        return const Text('Verificando o arquivo. Confirme a instalação na próxima tela.',
+            style: TextStyle(color: Colors.white70, fontSize: 13));
+      case _MigStep.instalado:
+        return const Text('Abra o app novo e, se quiser, remova este.',
+            style: TextStyle(color: Colors.white70, fontSize: 13));
+      case _MigStep.erro:
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(_erro, style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
+          const SizedBox(height: 4),
+          TextButton(
+            onPressed: _instalar,
+            child: const Text('Tentar novamente', style: TextStyle(color: _primary)),
+          ),
+        ]);
+    }
+  }
+
+  List<Widget>? _buildActions() {
+    switch (_step) {
+      case _MigStep.confirmacao:
+        return [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Depois', style: TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton.icon(
+            autofocus: true,
+            icon: const Icon(Icons.download, color: Colors.white, size: 18),
+            label: const Text('Instalar agora',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _primary,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onPressed: _instalar,
+          ),
+        ];
+      case _MigStep.semPermissao:
+        return [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Fechar', style: TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton(
+            autofocus: true,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _primary,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onPressed: _abrirConfiguracoes,
+            child: const Text('Abrir configurações',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          ),
+        ];
+      case _MigStep.instalado:
+        return [
+          TextButton(
+            onPressed: _removerEsteApp,
+            child: const Text('Remover este app', style: TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton(
+            autofocus: true,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _primary,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onPressed: () { _abrirAppNovo(); Navigator.of(context).pop(); },
+            child: const Text('Abrir o novo app',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          ),
+        ];
+      case _MigStep.erro:
+        return [
+          ElevatedButton(
+            autofocus: true,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.white12,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Fechar', style: TextStyle(color: Colors.white)),
+          ),
+        ];
+      default:
+        return null;
+    }
   }
 }
