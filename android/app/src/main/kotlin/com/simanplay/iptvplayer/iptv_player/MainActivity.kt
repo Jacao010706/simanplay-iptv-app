@@ -22,9 +22,17 @@ class MainActivity : FlutterActivity() {
     private var _migrarCode: String = ""
     private var _migrarKey:  String = ""
 
+    // Lidos uma vez e removidos do intent: recriar a Activity ou abrir pelos recentes não reaplica
     private fun _lerExtras(i: android.content.Intent?) {
-        _migrarCode = i?.getStringExtra("migrar_device_code") ?: ""
-        _migrarKey  = i?.getStringExtra("migrar_device_key")  ?: ""
+        if (i == null) return
+        val doHistorico = i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        val code = i.getStringExtra("migrar_device_code") ?: ""
+        val key  = i.getStringExtra("migrar_device_key")  ?: ""
+        i.removeExtra("migrar_device_code")
+        i.removeExtra("migrar_device_key")
+        if (doHistorico || code.isEmpty() || key.isEmpty()) return
+        _migrarCode = code
+        _migrarKey  = key
     }
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
@@ -34,6 +42,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         _lerExtras(intent)
     }
 
@@ -112,11 +121,14 @@ class MainActivity : FlutterActivity() {
                             result.error("SETTINGS", e.message, null)
                         }
                     }
-                    "getMigrarExtras" -> result.success(
-                        if (_migrarCode.isNotEmpty() && _migrarKey.isNotEmpty())
+                    "getMigrarExtras" -> {
+                        val extras = if (_migrarCode.isNotEmpty() && _migrarKey.isNotEmpty())
                             mapOf("migrar_device_code" to _migrarCode, "migrar_device_key" to _migrarKey)
                         else null
-                    )
+                        _migrarCode = ""
+                        _migrarKey  = ""
+                        result.success(extras)
+                    }
                     "openApp" -> {
                         try {
                             val pkg  = call.argument<String>("package")!!

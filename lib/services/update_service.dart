@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/app_config.dart';
 import '../core/release_notes.dart';
 import '../core/update_check.dart';
+import 'license_service.dart';
 
 // Chave para registrar quando o diálogo de migração foi exibido (máx. 1x por dia).
 const _kUltimaMigracao = 'migracao_dialog_last_shown_ms';
