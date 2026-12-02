@@ -5,14 +5,16 @@ import 'core/providers/theme_provider.dart';
 import 'screens/device_home_screen.dart';
 import 'screens/license_gate.dart';
 import 'core/app_config.dart';
+import 'core/modo_tv.dart';
 import 'services/update_service.dart';
 import 'widgets/tv_focus.dart';
 import 'services/recording_service.dart';
 import 'services/assistindo_service.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized(); // necessário para o player de vídeo
+  await ModoTv.iniciar();
   runApp(const IptvPlayerApp());
   // Novidades da versao + verificacao de atualizacao (em segundo plano)
   UpdateService.runStartupChecks();
