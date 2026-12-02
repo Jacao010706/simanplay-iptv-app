@@ -6,6 +6,7 @@ import 'screens/device_home_screen.dart';
 import 'screens/license_gate.dart';
 import 'core/app_config.dart';
 import 'core/janela_pc.dart';
+import 'core/modo_tv.dart';
 import 'core/plataforma.dart';
 import 'services/update_service.dart';
 import 'widgets/pc_input.dart';
@@ -18,6 +19,7 @@ Future<void> main() async {
   MediaKit.ensureInitialized(); // necessário para o player de vídeo
   // PC: janela 1280x720 (mínimo 960x540) com o nome do app. Fora do Windows não faz nada.
   await JanelaPc.iniciar();
+  await ModoTv.iniciar();
   runApp(const IptvPlayerApp());
   // Novidades da versao + verificacao de atualizacao (em segundo plano)
   UpdateService.runStartupChecks();

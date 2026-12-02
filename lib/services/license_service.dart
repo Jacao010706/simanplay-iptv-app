@@ -59,6 +59,7 @@ class LicenseState {
 class LicenseService {
   static const _kCode = 'license_device_code';
   static const _kCache = 'license_last_state';
+  static const _kMigrar = 'license_migrar_pendente';
   static const _channel = MethodChannel('primetv/device');
   static const _timeout = Duration(seconds: 15);
 
@@ -103,24 +104,63 @@ class LicenseService {
     return st;
   }
 
+  /// Aberto pelo app ponte: adota a licença dele (código + chave) e SUBSTITUI o código salvo.
+  /// Os extras chegam uma vez só; ficam pendentes nas prefs apenas até o servidor responder.
+  static Future<LicenseState?> _adotarDaPonte(SharedPreferences prefs) async {
+    try {
+      final extras = await _channel.invokeMethod<Map>('getMigrarExtras');
+      final code = extras?['migrar_device_code']?.toString() ?? '';
+      final key = extras?['migrar_device_key']?.toString() ?? '';
+      if (code.isNotEmpty && key.isNotEmpty) {
+        await prefs.setStringList(_kMigrar, [code, key]);
+      }
+    } catch (_) {}
+    final pend = prefs.getStringList(_kMigrar);
+    if (pend == null || pend.length != 2) return null;
+    final http.Response res;
+    try {
+      res = await http
+          .post(Uri.parse('${AppConfig.backendUrl}/license/adotar'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'device_code': pend[0],
+                'device_key': pend[1],
+                'hw_id': await _hardwareId(),
+                'platform': _platform,
+                'app_version': AppConfig.appVersion,
+              }))
+          .timeout(_timeout);
+    } catch (_) {
+      return null; // sem internet: tenta de novo na próxima abertura
+    }
+    if (res.statusCode == 429 || res.statusCode >= 500) return null;
+    await prefs.remove(_kMigrar);
+    if (res.statusCode != 200) return null; // 401/409: segue com a licença atual
+    final st = LicenseState.fromJson(jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>);
+    await prefs.setString(_kCode, st.deviceCode);
+    return st;
+  }
+
   /// Consulta (ou cria) a licença deste aparelho.
   /// Sem internet, usa a última resposta salva enquanto ela ainda estiver válida.
   static Future<LicenseState> check() async {
     final prefs = await SharedPreferences.getInstance();
     try {
-      final code = prefs.getString(_kCode);
-      LicenseState st;
-      if (code == null || code.isEmpty) {
-        st = await _register(prefs);
-      } else {
-        try {
-          st = await _post('/license/check', {
-            'device_code': code,
-            'platform': _platform,
-            'app_version': AppConfig.appVersion,
-          });
-        } on _NotFound {
+      var st = await _adotarDaPonte(prefs);
+      if (st == null) {
+        final code = prefs.getString(_kCode);
+        if (code == null || code.isEmpty) {
           st = await _register(prefs);
+        } else {
+          try {
+            st = await _post('/license/check', {
+              'device_code': code,
+              'platform': _platform,
+              'app_version': AppConfig.appVersion,
+            });
+          } on _NotFound {
+            st = await _register(prefs);
+          }
         }
       }
       await prefs.setString(_kCache, jsonEncode({
