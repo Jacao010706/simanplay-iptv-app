@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/modo_tv.dart';
 
 /// Campo de busca que funciona com o controle remoto.
 ///
@@ -73,6 +74,9 @@ class _TvSearchFieldState extends State<TvSearchField> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
+      // Na TV em modo edição: deixa o DoNothingAction consumir via Shortcuts,
+      // impedindo que o foco saia do campo enquanto o usuário digita.
+      if (_editing && ModoTv.tv) return KeyEventResult.ignored;
       FocusManager.instance.primaryFocus?.focusInDirection(
           key == LogicalKeyboardKey.arrowUp ? TraversalDirection.up : TraversalDirection.down);
       _stopEditing();
@@ -89,22 +93,33 @@ class _TvSearchFieldState extends State<TvSearchField> {
 
   @override
   Widget build(BuildContext context) {
+    final field = TextField(
+      controller: widget.controller,
+      focusNode: _focusNode,
+      readOnly: !_editing,
+      showCursor: _editing,
+      style: widget.style,
+      decoration: widget.decoration,
+      textInputAction: TextInputAction.search,
+      onChanged: widget.onChanged,
+      onTap: _startEditing,
+      onSubmitted: (_) => _stopEditing(),
+    );
+    // Na TV em modo edição, impede que as setas do controle movam o foco para
+    // outro widget enquanto o usuário navega no teclado virtual.
+    final child = _editing && ModoTv.tv
+        ? Actions(
+            actions: <Type, Action<Intent>>{
+              DirectionalFocusIntent: DoNothingAction(),
+            },
+            child: field,
+          )
+        : field;
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
       onKeyEvent: _onKeyEvent,
-      child: TextField(
-        controller: widget.controller,
-        focusNode: _focusNode,
-        readOnly: !_editing,
-        showCursor: _editing,
-        style: widget.style,
-        decoration: widget.decoration,
-        textInputAction: TextInputAction.search,
-        onChanged: widget.onChanged,
-        onTap: _startEditing,
-        onSubmitted: (_) => _stopEditing(),
-      ),
+      child: child,
     );
   }
 }

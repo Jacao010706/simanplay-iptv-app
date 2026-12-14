@@ -15,11 +15,12 @@ Map<ShortcutActivator, Intent> get appShortcuts => <ShortcutActivator, Intent>{
 /// Substituto do GestureDetector para itens clicaveis: alem do toque, o item
 /// recebe o foco do controle remoto (setas) e e acionado com OK/Enter.
 class TvTap extends StatelessWidget {
-  const TvTap({super.key, required this.onTap, required this.child, this.autofocus = false});
+  const TvTap({super.key, required this.onTap, required this.child, this.autofocus = false, this.focusNode});
 
   final VoidCallback? onTap;
   final Widget child;
   final bool autofocus;
+  final FocusNode? focusNode;
 
   static bool _isActivateKey(LogicalKeyboardKey k) =>
       k == LogicalKeyboardKey.select ||
@@ -30,6 +31,7 @@ class TvTap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Focus(
+      focusNode: focusNode,
       debugLabel: 'TvTap',
       autofocus: autofocus,
       canRequestFocus: onTap != null,
