@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/app_config.dart';
+import '../core/modo_tv.dart';
 import '../models/app_session.dart';
 import '../services/epg_service.dart';
 import '../services/xtream_service.dart';
@@ -152,6 +153,27 @@ class _GridLayout extends StatefulWidget {
 }
 class _GridLayoutState extends State<_GridLayout> {
   int _idx = 0;
+  final _navScope = FocusScopeNode(debugLabel: 'BottomNav');
+  bool _navFocado = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _navScope.addListener(_navFocoMudou);
+  }
+
+  // canPop do PopScope só é lido no build: reconstrói quando o foco entra/sai do menu.
+  void _navFocoMudou() {
+    if (mounted && _navScope.hasFocus != _navFocado) setState(() => _navFocado = _navScope.hasFocus);
+  }
+
+  @override
+  void dispose() {
+    _navScope.removeListener(_navFocoMudou);
+    _navScope.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = Color(AppConfig.primaryColor);
@@ -160,23 +182,34 @@ class _GridLayoutState extends State<_GridLayout> {
       BannerBackground(child: LiveTvScreen(session: widget.session)), BannerBackground(child: MoviesScreen(session: widget.session)), BannerBackground(child: SeriesScreen(session: widget.session)),
       BannerBackground(child: GamesTodayScreen(session: widget.session)),
     ];
-    return Scaffold(
-      backgroundColor: Color(AppConfig.backgroundColor),
-      appBar: AppBar(backgroundColor: Color(AppConfig.surfaceColor), elevation: 0,
-        title: Row(children: [Icon(Icons.live_tv, color: p, size: 22), const SizedBox(width: 8), Text(AppConfig.appName, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500))]),
-        actions: [
-          if (widget.session.expiresAt != null) Padding(padding: const EdgeInsets.only(right: 8), child: Center(child: Text('Vence: ${_fmtDate(widget.session.expiresAt!)}', style: const TextStyle(color: Colors.white54, fontSize: 11)))),
-          IconButton(icon: const Icon(Icons.logout, color: Colors.white54), onPressed: widget.onLogout),
-        ]),
-      body: screens[_idx],
-      bottomNavigationBar: NavigationBar(backgroundColor: Color(AppConfig.surfaceColor), selectedIndex: _idx, onDestinationSelected: (i) => setState(() => _idx = i), indicatorColor: p.withValues(alpha: 0.2),
-        destinations: [
-          NavigationDestination(icon: const Icon(Icons.home_outlined, color: Colors.white54), selectedIcon: Icon(Icons.home, color: p), label: 'Inicio'),
-          NavigationDestination(icon: const Icon(Icons.live_tv_outlined, color: Colors.white54), selectedIcon: Icon(Icons.live_tv, color: p), label: 'Ao Vivo'),
-          NavigationDestination(icon: const Icon(Icons.movie_outlined, color: Colors.white54), selectedIcon: Icon(Icons.movie, color: p), label: 'Filmes'),
-          NavigationDestination(icon: const Icon(Icons.video_library_outlined, color: Colors.white54), selectedIcon: Icon(Icons.video_library, color: p), label: 'Series'),
-          NavigationDestination(icon: const Icon(Icons.sports_soccer_outlined, color: Colors.white54), selectedIcon: Icon(Icons.sports_soccer, color: p), label: 'Jogos'),
-        ]),
+    return PopScope(
+      // Na TV: VOLTAR dentro do conteúdo move o foco para o menu de baixo.
+      // Quando o menu já tem o foco (ou fora da TV), comportamento normal.
+      canPop: !ModoTv.tv || _navFocado,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && ModoTv.tv) _navScope.requestFocus();
+      },
+      child: Scaffold(
+        backgroundColor: Color(AppConfig.backgroundColor),
+        appBar: AppBar(backgroundColor: Color(AppConfig.surfaceColor), elevation: 0,
+          title: Row(children: [Icon(Icons.live_tv, color: p, size: 22), const SizedBox(width: 8), Text(AppConfig.appName, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500))]),
+          actions: [
+            if (widget.session.expiresAt != null) Padding(padding: const EdgeInsets.only(right: 8), child: Center(child: Text('Vence: ${_fmtDate(widget.session.expiresAt!)}', style: const TextStyle(color: Colors.white54, fontSize: 11)))),
+            IconButton(icon: const Icon(Icons.logout, color: Colors.white54), onPressed: widget.onLogout),
+          ]),
+        body: screens[_idx],
+        bottomNavigationBar: FocusScope(
+          node: _navScope,
+          child: NavigationBar(backgroundColor: Color(AppConfig.surfaceColor), selectedIndex: _idx, onDestinationSelected: (i) => setState(() => _idx = i), indicatorColor: p.withValues(alpha: 0.2),
+            destinations: [
+              NavigationDestination(icon: const Icon(Icons.home_outlined, color: Colors.white54), selectedIcon: Icon(Icons.home, color: p), label: 'Inicio'),
+              NavigationDestination(icon: const Icon(Icons.live_tv_outlined, color: Colors.white54), selectedIcon: Icon(Icons.live_tv, color: p), label: 'Ao Vivo'),
+              NavigationDestination(icon: const Icon(Icons.movie_outlined, color: Colors.white54), selectedIcon: Icon(Icons.movie, color: p), label: 'Filmes'),
+              NavigationDestination(icon: const Icon(Icons.video_library_outlined, color: Colors.white54), selectedIcon: Icon(Icons.video_library, color: p), label: 'Series'),
+              NavigationDestination(icon: const Icon(Icons.sports_soccer_outlined, color: Colors.white54), selectedIcon: Icon(Icons.sports_soccer, color: p), label: 'Jogos'),
+            ]),
+        ),
+      ),
     );
   }
 }
@@ -531,7 +564,15 @@ class _IBOLayout6 extends StatefulWidget {
 }
 class _IBOLayout6State extends State<_IBOLayout6> {
   int _idx = 0; List _mv = [], _sr = [], _ch = []; bool _loading = true;
-  @override void initState() { super.initState(); _load(); }
+  final _navNodes = List.generate(5, (_) => FocusNode(debugLabel: 'NavItem'));
+  bool _navFocado = false;
+  @override void initState() { super.initState(); _load(); for (final n in _navNodes) { n.addListener(_navFocoMudou); } }
+  // canPop do PopScope só é lido no build: reconstrói quando o foco entra/sai do menu.
+  void _navFocoMudou() {
+    final f = _navNodes.any((n) => n.hasPrimaryFocus);
+    if (mounted && f != _navFocado) setState(() => _navFocado = f);
+  }
+  @override void dispose() { for (final n in _navNodes) { n.removeListener(_navFocoMudou); n.dispose(); } super.dispose(); }
   Future<void> _load() async { final d = await _loadXtream(widget.session); if (mounted) setState(() { _ch = d['channels']!; _mv = d['movies']!; _sr = d['series']!; _loading = false; }); }
   @override
   Widget build(BuildContext context) {
@@ -542,15 +583,23 @@ class _IBOLayout6State extends State<_IBOLayout6> {
       BannerBackground(child: GamesTodayScreen(session: widget.session)),
     ];
     final navItems = [{'icon': Icons.home, 'label': 'Home', 'idx': 0}, {'icon': Icons.live_tv, 'label': 'Ao Vivo', 'idx': 1}, {'icon': Icons.movie, 'label': 'Filmes', 'idx': 2}, {'icon': Icons.video_library, 'label': 'Series', 'idx': 3}, {'icon': Icons.sports_soccer, 'label': 'Jogos', 'idx': 4}];
-    return Scaffold(backgroundColor: const Color(0xFF0d0d0d), body: screens[_idx],
-      bottomNavigationBar: Container(decoration: BoxDecoration(color: const Color(0xFF1a1a1a), border: Border(top: BorderSide(color: p.withValues(alpha: 0.3)))),
-        child: SafeArea(child: SizedBox(height: 56, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: navItems.map((item) {
-          final sel = _idx == item['idx'];
-          return TvTap(onTap: () => setState(() => _idx = item['idx'] as int), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(item['icon'] as IconData, color: sel ? p : Colors.white38, size: 22),
-            Text(item['label'] as String, style: TextStyle(color: sel ? p : Colors.white38, fontSize: 10)),
-          ]));
-        }).toList())))));
+    return PopScope(
+      // Na TV: VOLTAR dentro do conteúdo move o foco para o item ativo do menu.
+      canPop: !ModoTv.tv || _navFocado,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && ModoTv.tv) _navNodes[_idx].requestFocus();
+      },
+      child: Scaffold(backgroundColor: const Color(0xFF0d0d0d), body: screens[_idx],
+        bottomNavigationBar: Container(decoration: BoxDecoration(color: const Color(0xFF1a1a1a), border: Border(top: BorderSide(color: p.withValues(alpha: 0.3)))),
+          child: SafeArea(child: SizedBox(height: 56, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: navItems.map((item) {
+            final i = item['idx'] as int;
+            final sel = _idx == i;
+            return TvTap(focusNode: _navNodes[i], onTap: () => setState(() => _idx = i), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(item['icon'] as IconData, color: sel ? p : Colors.white38, size: 22),
+              Text(item['label'] as String, style: TextStyle(color: sel ? p : Colors.white38, fontSize: 10)),
+            ]));
+          }).toList()))))),
+    );
   }
 }
 class _IBO6Home extends StatelessWidget {
