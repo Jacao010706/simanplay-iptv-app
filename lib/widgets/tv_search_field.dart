@@ -29,6 +29,7 @@ class TvSearchField extends StatefulWidget {
 class _TvSearchFieldState extends State<TvSearchField> with WidgetsBindingObserver {
   final _focusNode = FocusNode(debugLabel: 'TvSearchField');
   bool _editing = false;
+  bool _tecladoAberto = false;
 
   static bool _isActivateKey(LogicalKeyboardKey k) =>
       k == LogicalKeyboardKey.select ||
@@ -52,15 +53,23 @@ class _TvSearchFieldState extends State<TvSearchField> with WidgetsBindingObserv
     super.dispose();
   }
 
-  // Teclado do sistema fechou (ex.: VOLTAR consumido pelo IME): sai da edição.
+  // Teclado do sistema: rastreia abriu/fechou para não encerrar a edição em
+  // Android TV onde o teclado em tela cheia mantém viewInsets.bottom == 0.
   @override
   void didChangeMetrics() {
     if (!_editing || !mounted) return;
-    if (View.of(context).viewInsets.bottom == 0) _stopEditing();
+    final bottom = View.of(context).viewInsets.bottom;
+    if (bottom > 0) {
+      _tecladoAberto = true;
+    } else if (_tecladoAberto) {
+      _tecladoAberto = false;
+      _stopEditing();
+    }
   }
 
   void _startEditing() {
     if (_editing) return;
+    _tecladoAberto = false;
     setState(() => _editing = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_editing) return;
@@ -72,6 +81,7 @@ class _TvSearchFieldState extends State<TvSearchField> with WidgetsBindingObserv
   }
 
   void _stopEditing() {
+    _tecladoAberto = false;
     if (_editing && mounted) setState(() => _editing = false);
   }
 

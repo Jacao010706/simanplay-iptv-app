@@ -186,6 +186,27 @@ void main() {
       });
     }
 
+    testWidgets('viewInsets sempre 0 (Android TV teclado fullscreen) NÃO encerra a edição', (tester) async {
+      // Nessas TVs o teclado abre em tela cheia; viewInsets.bottom permanece 0
+      // durante toda a sessão. A edição só deve terminar por goBack/seta/submit.
+      await montarBusca(tester);
+      await _tecla(tester, LogicalKeyboardKey.arrowDown);
+      await _tecla(tester, LogicalKeyboardKey.select);
+      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse);
+
+      // viewInsets.bottom permanece 0 — não abre teclado convencional
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pump();
+      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse,
+          reason: 'viewInsets sempre 0 encerrou a edição (Android TV quebrada)');
+
+      // texto ainda chega ao controller
+      await tester.enterText(find.byType(TextField), 'globo');
+      await tester.pump();
+      expect(find.widgetWithText(TextField, 'globo'), findsOneWidget,
+          reason: 'texto não apareceu — edição encerrada prematuramente');
+    });
+
     testWidgets('teclado do sistema fechando (viewInsets.bottom = 0) encerra a edição', (tester) async {
       await montarBusca(tester);
       await _tecla(tester, LogicalKeyboardKey.arrowDown);
