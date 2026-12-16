@@ -154,9 +154,22 @@ class _GridLayout extends StatefulWidget {
 class _GridLayoutState extends State<_GridLayout> {
   int _idx = 0;
   final _navScope = FocusScopeNode(debugLabel: 'BottomNav');
+  bool _navFocado = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _navScope.addListener(_navFocoMudou);
+  }
+
+  // canPop do PopScope só é lido no build: reconstrói quando o foco entra/sai do menu.
+  void _navFocoMudou() {
+    if (mounted && _navScope.hasFocus != _navFocado) setState(() => _navFocado = _navScope.hasFocus);
+  }
 
   @override
   void dispose() {
+    _navScope.removeListener(_navFocoMudou);
     _navScope.dispose();
     super.dispose();
   }
@@ -172,7 +185,7 @@ class _GridLayoutState extends State<_GridLayout> {
     return PopScope(
       // Na TV: VOLTAR dentro do conteúdo move o foco para o menu de baixo.
       // Quando o menu já tem o foco (ou fora da TV), comportamento normal.
-      canPop: !ModoTv.tv || _navScope.hasFocus,
+      canPop: !ModoTv.tv || _navFocado,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && ModoTv.tv) _navScope.requestFocus();
       },
@@ -552,8 +565,14 @@ class _IBOLayout6 extends StatefulWidget {
 class _IBOLayout6State extends State<_IBOLayout6> {
   int _idx = 0; List _mv = [], _sr = [], _ch = []; bool _loading = true;
   final _navNodes = List.generate(5, (_) => FocusNode(debugLabel: 'NavItem'));
-  @override void initState() { super.initState(); _load(); }
-  @override void dispose() { for (final n in _navNodes) n.dispose(); super.dispose(); }
+  bool _navFocado = false;
+  @override void initState() { super.initState(); _load(); for (final n in _navNodes) { n.addListener(_navFocoMudou); } }
+  // canPop do PopScope só é lido no build: reconstrói quando o foco entra/sai do menu.
+  void _navFocoMudou() {
+    final f = _navNodes.any((n) => n.hasPrimaryFocus);
+    if (mounted && f != _navFocado) setState(() => _navFocado = f);
+  }
+  @override void dispose() { for (final n in _navNodes) { n.removeListener(_navFocoMudou); n.dispose(); } super.dispose(); }
   Future<void> _load() async { final d = await _loadXtream(widget.session); if (mounted) setState(() { _ch = d['channels']!; _mv = d['movies']!; _sr = d['series']!; _loading = false; }); }
   @override
   Widget build(BuildContext context) {
@@ -566,7 +585,7 @@ class _IBOLayout6State extends State<_IBOLayout6> {
     final navItems = [{'icon': Icons.home, 'label': 'Home', 'idx': 0}, {'icon': Icons.live_tv, 'label': 'Ao Vivo', 'idx': 1}, {'icon': Icons.movie, 'label': 'Filmes', 'idx': 2}, {'icon': Icons.video_library, 'label': 'Series', 'idx': 3}, {'icon': Icons.sports_soccer, 'label': 'Jogos', 'idx': 4}];
     return PopScope(
       // Na TV: VOLTAR dentro do conteúdo move o foco para o item ativo do menu.
-      canPop: !ModoTv.tv || _navNodes.any((n) => n.hasPrimaryFocus),
+      canPop: !ModoTv.tv || _navFocado,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && ModoTv.tv) _navNodes[_idx].requestFocus();
       },

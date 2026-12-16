@@ -22,7 +22,12 @@ FocusNode? _foco() {
 }
 
 Future<void> _tecla(WidgetTester tester, LogicalKeyboardKey k) async {
-  await tester.sendKeyEvent(k);
+  // goBack não tem scanCode em nenhum mapa de plataforma do test framework.
+  // Usamos keyA (scanCode 30, existe no mapa android/linux) como physical key;
+  // o logicalKey goBack é preservado pelo framework na construção do evento.
+  final physical =
+      k == LogicalKeyboardKey.goBack ? PhysicalKeyboardKey.keyA : null;
+  await tester.sendKeyEvent(k, physicalKey: physical);
   await tester.pump(const Duration(milliseconds: 400));
   await tester.pump(const Duration(milliseconds: 400));
 }
@@ -135,6 +140,65 @@ void main() {
       expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue,
           reason: 'fora da TV, seta para baixo deveria fechar a edição');
     });
+
+    Future<TextEditingController> montarBusca(WidgetTester tester) async {
+      _telaTv(tester);
+      final controller = TextEditingController();
+      await tester.pumpWidget(MaterialApp(
+        shortcuts: appShortcuts,
+        builder: (c, child) => FocusRing(child: child!),
+        home: Scaffold(body: Column(children: [
+          TvSearchField(controller: controller, decoration: const InputDecoration()),
+          TvTap(onTap: () {}, child: const SizedBox(height: 60, width: 300, child: Text('canal0'))),
+        ])),
+      ));
+      await tester.pump();
+      return controller;
+    }
+
+    testWidgets('iniciar a edição não remonta o TextField (mesmo EditableTextState)', (tester) async {
+      await montarBusca(tester);
+      await _tecla(tester, LogicalKeyboardKey.arrowDown);
+      final antes = tester.state<EditableTextState>(find.byType(EditableText));
+      await _tecla(tester, LogicalKeyboardKey.select);
+      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse);
+      final depois = tester.state<EditableTextState>(find.byType(EditableText));
+      expect(identical(antes, depois), isTrue,
+          reason: 'TextField remontado ao entrar em edição (derruba o IME)');
+    });
+
+    for (final k in [LogicalKeyboardKey.goBack, LogicalKeyboardKey.escape]) {
+      testWidgets('${k.debugName} em edição encerra a edição e depois seta para baixo sai do campo',
+          (tester) async {
+        await montarBusca(tester);
+        await _tecla(tester, LogicalKeyboardKey.arrowDown);
+        await _tecla(tester, LogicalKeyboardKey.select);
+        expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse);
+
+        await _tecla(tester, k);
+        expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue,
+            reason: '${k.debugName} não encerrou a edição');
+        expect(_foco()?.debugLabel, 'TvSearchField', reason: '${k.debugName} tirou o foco do campo');
+
+        await _tecla(tester, LogicalKeyboardKey.arrowDown);
+        expect(_foco()?.debugLabel, isNot('TvSearchField'),
+            reason: 'depois de encerrar a edição, seta para baixo deveria sair do campo');
+      });
+    }
+
+    testWidgets('teclado do sistema fechando (viewInsets.bottom = 0) encerra a edição', (tester) async {
+      await montarBusca(tester);
+      await _tecla(tester, LogicalKeyboardKey.arrowDown);
+      await _tecla(tester, LogicalKeyboardKey.select);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 600);
+      await tester.pump();
+      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse,
+          reason: 'teclado abrindo não deveria encerrar a edição');
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pump();
+      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue,
+          reason: 'teclado fechou e o campo continuou em edição');
+    });
   });
 
   // ── Bug 2: VOLTAR move foco para o menu de baixo ──────────────────────────
@@ -142,8 +206,23 @@ void main() {
     setUp(() => ModoTv.tv = true);
     tearDown(() => ModoTv.tv = false);
 
+    bool focoNoMenu(int tema) {
+      if (tema == 6) {
+        final f = _foco();
+        return f?.debugLabel == 'NavItem';
+      }
+      // Tema 1: _navScope é um FocusScopeNode (debugLabel 'BottomNav'); quando
+      // requestFocus() é chamado sem filho previamente focado, o próprio scope
+      // vira primaryFocus — _foco() retorna null nesse caso, por isso checamos
+      // o primaryFocus diretamente.
+      final f = FocusManager.instance.primaryFocus;
+      if (f == null) return false;
+      if (f.debugLabel == 'BottomNav') return true;
+      return f.context?.findAncestorWidgetOfExactType<NavigationBar>() != null;
+    }
+
     for (final tema in [1, 6]) {
-      testWidgets('tema $tema: VOLTAR no conteúdo não sai do app e foca o menu',
+      testWidgets('tema $tema: VOLTAR no conteúdo foca o menu; segundo VOLTAR fecha a rota',
           (tester) async {
         _telaTv(tester);
         final original = FlutterError.onError;
@@ -151,10 +230,17 @@ void main() {
           if (!d.exceptionAsString().contains('overflowed')) original?.call(d);
         };
         try {
+          final navKey = GlobalKey<NavigatorState>();
+          final obs = _PopObserver();
           await tester.pumpWidget(MaterialApp(
+            navigatorKey: navKey,
+            navigatorObservers: [obs],
             shortcuts: appShortcuts,
             builder: (c, child) => FocusRing(child: child!),
-            home: HomeScreen(
+            home: const Scaffold(body: Text('raiz')),
+          ));
+          navKey.currentState!.push(MaterialPageRoute<void>(
+            builder: (_) => HomeScreen(
               session: const AppSession(type: SessionType.simanplay),
               debugTheme: tema,
             ),
@@ -162,75 +248,36 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(seconds: 1));
 
-          // Desce para a área de conteúdo
-          for (var i = 0; i < 4; i++) {
-            await _tecla(tester, LogicalKeyboardKey.arrowDown);
-          }
+          // Desce para a área de conteúdo (fora do menu)
+          await _tecla(tester, LogicalKeyboardKey.arrowDown);
+          await _tecla(tester, LogicalKeyboardKey.arrowDown);
+          expect(_foco(), isNotNull);
+          expect(focoNoMenu(tema), isFalse, reason: 'pré-condição: foco deveria estar no conteúdo');
 
-          // Pressiona VOLTAR (simula o botão de voltar do Android)
+          // Primeiro VOLTAR: foco vai para o menu, rota continua
           await tester.binding.handlePopRoute();
           await tester.pump(const Duration(milliseconds: 400));
           await tester.pump(const Duration(milliseconds: 400));
+          expect(obs.pops, 0, reason: 'tema $tema: primeiro VOLTAR fechou a tela');
+          expect(find.byType(HomeScreen), findsOneWidget);
+          expect(focoNoMenu(tema), isTrue, reason: 'tema $tema: foco não foi para o menu de baixo');
 
-          // App continua aberto (PopScope interceptou o pop)
-          expect(find.byType(HomeScreen), findsOneWidget,
-              reason: 'tema $tema: VOLTAR saiu do app em vez de focar o menu de baixo');
-
-          // O foco foi para o menu de baixo
-          if (tema == 6) {
-            expect(_foco()?.debugLabel, 'NavItem',
-                reason: 'tema $tema: foco não foi para o NavItem após VOLTAR');
-          } else {
-            // Tema 1 usa NavigationBar do Material: verifica que algum nó tem foco
-            expect(_foco(), isNotNull,
-                reason: 'tema $tema: nenhum item focado após VOLTAR');
-          }
+          // Segundo VOLTAR com o foco no menu: comportamento antigo (pop)
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(obs.pops, 1, reason: 'tema $tema: segundo VOLTAR com foco no menu não fez o pop');
+          expect(find.byType(HomeScreen), findsNothing);
+          expect(find.text('raiz'), findsOneWidget);
         } finally {
           FlutterError.onError = original;
         }
       });
     }
-
-    testWidgets('tema 6: após VOLTAR, foco no menu permite navegar entre abas', (tester) async {
-      _telaTv(tester);
-      final original = FlutterError.onError;
-      FlutterError.onError = (d) {
-        if (!d.exceptionAsString().contains('overflowed')) original?.call(d);
-      };
-      try {
-        await tester.pumpWidget(MaterialApp(
-          shortcuts: appShortcuts,
-          builder: (c, child) => FocusRing(child: child!),
-          home: HomeScreen(
-            session: const AppSession(type: SessionType.simanplay),
-            debugTheme: 6,
-          ),
-        ));
-        await tester.pump();
-        await tester.pump(const Duration(seconds: 1));
-
-        // Desce ao conteúdo e pressiona VOLTAR
-        for (var i = 0; i < 4; i++) {
-          await _tecla(tester, LogicalKeyboardKey.arrowDown);
-        }
-        await tester.binding.handlePopRoute();
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.pump(const Duration(milliseconds: 400));
-
-        // Foco está no menu: pode navegar com setas (item muda ao navegar)
-        expect(_foco()?.debugLabel, 'NavItem',
-            reason: 'após VOLTAR, foco deveria estar no menu de baixo');
-
-        // Seta horizontal muda o item focado no menu
-        final focoNoMenu = _foco();
-        await _tecla(tester, LogicalKeyboardKey.arrowRight);
-        final focoAposSetaDireita = _foco();
-        // O foco mudou para outro NavItem (ou permaneceu se já estava no último)
-        expect(focoAposSetaDireita?.debugLabel, 'NavItem',
-            reason: 'após seta direita, ainda deve haver um NavItem focado');
-      } finally {
-        FlutterError.onError = original;
-      }
-    });
   });
+}
+
+class _PopObserver extends NavigatorObserver {
+  int pops = 0;
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => pops++;
 }

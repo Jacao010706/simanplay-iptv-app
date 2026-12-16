@@ -26,7 +26,7 @@ class TvSearchField extends StatefulWidget {
   State<TvSearchField> createState() => _TvSearchFieldState();
 }
 
-class _TvSearchFieldState extends State<TvSearchField> {
+class _TvSearchFieldState extends State<TvSearchField> with WidgetsBindingObserver {
   final _focusNode = FocusNode(debugLabel: 'TvSearchField');
   bool _editing = false;
 
@@ -39,6 +39,7 @@ class _TvSearchFieldState extends State<TvSearchField> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _focusNode.addListener(() {
       if (!_focusNode.hasFocus) _stopEditing();
     });
@@ -46,8 +47,16 @@ class _TvSearchFieldState extends State<TvSearchField> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _focusNode.dispose();
     super.dispose();
+  }
+
+  // Teclado do sistema fechou (ex.: VOLTAR consumido pelo IME): sai da edição.
+  @override
+  void didChangeMetrics() {
+    if (!_editing || !mounted) return;
+    if (View.of(context).viewInsets.bottom == 0) _stopEditing();
   }
 
   void _startEditing() {
@@ -69,6 +78,11 @@ class _TvSearchFieldState extends State<TvSearchField> {
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    // Handled: não deixa o mesmo toque acionar o VOLTAR da tela.
+    if (_editing && (key == LogicalKeyboardKey.goBack || key == LogicalKeyboardKey.escape)) {
+      _stopEditing();
+      return KeyEventResult.handled;
+    }
     if (!_editing && _isActivateKey(key)) {
       _startEditing();
       return KeyEventResult.handled;
@@ -105,21 +119,19 @@ class _TvSearchFieldState extends State<TvSearchField> {
       onTap: _startEditing,
       onSubmitted: (_) => _stopEditing(),
     );
-    // Na TV em modo edição, impede que as setas do controle movam o foco para
-    // outro widget enquanto o usuário navega no teclado virtual.
-    final child = _editing && ModoTv.tv
-        ? Actions(
-            actions: <Type, Action<Intent>>{
-              DirectionalFocusIntent: DoNothingAction(),
-            },
-            child: field,
-          )
-        : field;
+    // Actions fica sempre na árvore (trocar a estrutura remontaria o TextField
+    // e derrubaria o IME); só o mapa muda. Na TV em edição, as setas não tiram
+    // o foco do campo enquanto o usuário navega no teclado virtual.
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
       onKeyEvent: _onKeyEvent,
-      child: child,
+      child: Actions(
+        actions: (_editing && ModoTv.tv)
+            ? <Type, Action<Intent>>{DirectionalFocusIntent: DoNothingAction()}
+            : const <Type, Action<Intent>>{},
+        child: field,
+      ),
     );
   }
 }
