@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/modo_tv.dart';
+import 'teclado_tv.dart';
 
 /// Campo de busca que funciona com o controle remoto.
 ///
@@ -8,6 +9,9 @@ import '../core/modo_tv.dart';
 /// nao abre sozinho e cima/baixo levam o foco para fora do campo (para a lista).
 /// OK (ou toque, no celular) ativa a edicao e abre o teclado; cima/baixo ou
 /// confirmar a busca encerram a edicao.
+///
+/// Na TV o teclado do sistema nao e usado (as letras nao chegavam ao campo):
+/// o campo fica sempre somente leitura e OK abre o [TecladoTv] na tela.
 class TvSearchField extends StatefulWidget {
   const TvSearchField({
     super.key,
@@ -53,8 +57,8 @@ class _TvSearchFieldState extends State<TvSearchField> with WidgetsBindingObserv
     super.dispose();
   }
 
-  // Teclado do sistema: rastreia abriu/fechou para não encerrar a edição em
-  // Android TV onde o teclado em tela cheia mantém viewInsets.bottom == 0.
+  // Teclado do sistema: só encerra a edição quando ele chegou a abrir
+  // (viewInsets.bottom > 0) e depois fechou; teclados em tela cheia mantêm 0.
   @override
   void didChangeMetrics() {
     if (!_editing || !mounted) return;
@@ -67,7 +71,16 @@ class _TvSearchFieldState extends State<TvSearchField> with WidgetsBindingObserv
     }
   }
 
+  Future<void> _abrirTecladoTv() async {
+    await TecladoTv.abrir(context, controller: widget.controller, onChanged: widget.onChanged);
+    if (mounted) _focusNode.requestFocus();
+  }
+
   void _startEditing() {
+    if (ModoTv.tv) {
+      _abrirTecladoTv();
+      return;
+    }
     if (_editing) return;
     _tecladoAberto = false;
     setState(() => _editing = true);
@@ -98,9 +111,6 @@ class _TvSearchFieldState extends State<TvSearchField> with WidgetsBindingObserv
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
-      // Na TV em modo edição: deixa o DoNothingAction consumir via Shortcuts,
-      // impedindo que o foco saia do campo enquanto o usuário digita.
-      if (_editing && ModoTv.tv) return KeyEventResult.ignored;
       FocusManager.instance.primaryFocus?.focusInDirection(
           key == LogicalKeyboardKey.arrowUp ? TraversalDirection.up : TraversalDirection.down);
       _stopEditing();
@@ -120,7 +130,7 @@ class _TvSearchFieldState extends State<TvSearchField> with WidgetsBindingObserv
     final field = TextField(
       controller: widget.controller,
       focusNode: _focusNode,
-      readOnly: !_editing,
+      readOnly: ModoTv.tv || !_editing,
       showCursor: _editing,
       style: widget.style,
       decoration: widget.decoration,
@@ -129,19 +139,11 @@ class _TvSearchFieldState extends State<TvSearchField> with WidgetsBindingObserv
       onTap: _startEditing,
       onSubmitted: (_) => _stopEditing(),
     );
-    // Actions fica sempre na árvore (trocar a estrutura remontaria o TextField
-    // e derrubaria o IME); só o mapa muda. Na TV em edição, as setas não tiram
-    // o foco do campo enquanto o usuário navega no teclado virtual.
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
       onKeyEvent: _onKeyEvent,
-      child: Actions(
-        actions: (_editing && ModoTv.tv)
-            ? <Type, Action<Intent>>{DirectionalFocusIntent: DoNothingAction()}
-            : const <Type, Action<Intent>>{},
-        child: field,
-      ),
+      child: field,
     );
   }
 }

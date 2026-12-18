@@ -1,7 +1,7 @@
 // Testes dos bugs de navegação com controle remoto (D-pad) na TV.
 //
-// Bug 1: em modo edição no TvSearchField (TV), setas do controle não devem
-//        tirar o foco do campo — o usuário está navegando no teclado virtual.
+// Bug 1: na TV a busca não usa o teclado do sistema (as letras não chegavam):
+//        OK abre o TecladoTv na tela. Fora da TV o teclado do sistema continua.
 //
 // Bug 2: botão VOLTAR dentro da grade/lista deve mover o foco para o menu de
 //        baixo em vez de sair do app. Um segundo VOLTAR, já com o foco no menu,
@@ -17,6 +17,7 @@ import 'package:simanplay_iptv/core/modo_tv.dart';
 import 'package:simanplay_iptv/models/app_session.dart';
 import 'package:simanplay_iptv/screens/home_screen_v2.dart';
 import 'package:simanplay_iptv/widgets/tv_focus.dart';
+import 'package:simanplay_iptv/widgets/teclado_tv.dart';
 import 'package:simanplay_iptv/widgets/tv_search_field.dart';
 
 FocusNode? _foco() {
@@ -76,87 +77,48 @@ Future<({GlobalKey<NavigatorState> navKey, _PopObserver obs})> _montarHome(
 
 void main() {
   // ── Bug 1: digitar na busca na TV ────────────────────────────────────────
-  group('Bug 1 — TvSearchField: setas em edição na TV não tiram o foco', () {
+  group('Bug 1 — na TV a busca usa o TecladoTv, não o teclado do sistema', () {
     setUp(() => ModoTv.tv = true);
     tearDown(() => ModoTv.tv = false);
 
-    testWidgets('em edição na TV, seta para baixo NÃO sai do campo', (tester) async {
+    testWidgets('OK abre o TecladoTv; VOLTAR fecha, foco volta ao campo e seta para baixo vai para a lista',
+        (tester) async {
       _telaTv(tester);
       final controller = TextEditingController();
       await tester.pumpWidget(MaterialApp(
         shortcuts: appShortcuts,
         builder: (c, child) => FocusRing(child: child!),
         home: Scaffold(body: Column(children: [
-          TvSearchField(controller: controller, decoration: const InputDecoration(hintText: 'Buscar')),
+          TvSearchField(controller: controller, decoration: const InputDecoration()),
           TvTap(onTap: () {}, child: const SizedBox(height: 60, width: 300, child: Text('canal0'))),
         ])),
       ));
       await tester.pump();
 
-      // Foca o campo e ativa edição
       await _tecla(tester, LogicalKeyboardKey.arrowDown);
+      expect(_foco()?.debugLabel, 'TvSearchField');
       await _tecla(tester, LogicalKeyboardKey.select);
-      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse,
-          reason: 'OK deveria ter ativado a edição');
+      expect(find.byType(TecladoTv), findsOneWidget, reason: 'OK não abriu o teclado na tela');
+      expect(tester.testTextInput.isVisible, isFalse, reason: 'abriu o teclado do sistema na TV');
+      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
 
-      // Seta para baixo enquanto edita na TV: foco permanece no campo
+      await _tecla(tester, LogicalKeyboardKey.select); // tecla "A"
+      expect(controller.text, 'a');
+
+      await _tecla(tester, LogicalKeyboardKey.goBack);
+      expect(find.byType(TecladoTv), findsNothing);
+      expect(_foco()?.debugLabel, 'TvSearchField');
+
       await _tecla(tester, LogicalKeyboardKey.arrowDown);
-      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse,
-          reason: 'seta para baixo fechou a edição na TV (texto não apareceria)');
-      expect(_foco()?.debugLabel, 'TvSearchField',
-          reason: 'foco saiu do campo com seta enquanto editava na TV');
+      expect(_foco()?.debugLabel, 'TvTap', reason: 'seta para baixo não foi para a lista');
     });
+  });
 
-    testWidgets('em edição na TV, seta para cima também NÃO sai do campo', (tester) async {
-      _telaTv(tester);
-      final controller = TextEditingController();
-      await tester.pumpWidget(MaterialApp(
-        shortcuts: appShortcuts,
-        builder: (c, child) => FocusRing(child: child!),
-        home: Scaffold(body: Column(children: [
-          TvTap(onTap: () {}, child: const SizedBox(height: 60, width: 300, child: Text('acima'))),
-          TvSearchField(controller: controller, decoration: const InputDecoration()),
-          TvTap(onTap: () {}, child: const SizedBox(height: 60, width: 300, child: Text('abaixo'))),
-        ])),
-      ));
-      await tester.pump();
-
-      // Navega até o campo e ativa edição
-      await _tecla(tester, LogicalKeyboardKey.arrowDown);
-      await _tecla(tester, LogicalKeyboardKey.arrowDown);
-      await _tecla(tester, LogicalKeyboardKey.select);
-      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse);
-
-      // Seta para cima não sai do campo em modo edição na TV
-      await _tecla(tester, LogicalKeyboardKey.arrowUp);
-      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse,
-          reason: 'seta para cima fechou a edição na TV');
-    });
-
-    testWidgets('em edição na TV, texto digitado chega ao controller', (tester) async {
-      _telaTv(tester);
-      final controller = TextEditingController();
-      await tester.pumpWidget(MaterialApp(
-        shortcuts: appShortcuts,
-        builder: (c, child) => FocusRing(child: child!),
-        home: Scaffold(body: Column(children: [
-          TvSearchField(controller: controller, decoration: const InputDecoration()),
-          TvTap(onTap: () {}, child: const SizedBox(height: 60, child: Text('item'))),
-        ])),
-      ));
-      await tester.pump();
-
-      await _tecla(tester, LogicalKeyboardKey.arrowDown);
-      await _tecla(tester, LogicalKeyboardKey.select);
-      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse);
-
-      await tester.enterText(find.byType(TextField), 'globo');
-      await tester.pump();
-      expect(controller.text, 'globo', reason: 'texto não apareceu no campo após digitar na TV');
-    });
+  // ── Fora da TV: teclado do sistema, comportamento anterior ───────────────
+  group('Busca fora da TV (celular/Windows): teclado do sistema continua igual', () {
+    setUp(() => ModoTv.tv = false);
 
     testWidgets('fora da TV, seta para baixo em edição ainda sai do campo', (tester) async {
-      ModoTv.tv = false; // celular/Windows: comportamento original
       final controller = TextEditingController();
       await tester.pumpWidget(MaterialApp(
         shortcuts: appShortcuts,
@@ -222,9 +184,9 @@ void main() {
       });
     }
 
-    testWidgets('viewInsets sempre 0 (Android TV teclado fullscreen) NÃO encerra a edição', (tester) async {
-      // Nessas TVs o teclado abre em tela cheia; viewInsets.bottom permanece 0
-      // durante toda a sessão. A edição só deve terminar por goBack/seta/submit.
+    testWidgets('viewInsets sempre 0 (teclado em tela cheia) NÃO encerra a edição', (tester) async {
+      // Com teclado em tela cheia viewInsets.bottom permanece 0 durante toda a
+      // sessão. A edição só deve terminar por goBack/seta/submit.
       await montarBusca(tester);
       await _tecla(tester, LogicalKeyboardKey.arrowDown);
       await _tecla(tester, LogicalKeyboardKey.select);
@@ -234,7 +196,7 @@ void main() {
       tester.view.viewInsets = FakeViewPadding.zero;
       await tester.pump();
       expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse,
-          reason: 'viewInsets sempre 0 encerrou a edição (Android TV quebrada)');
+          reason: 'viewInsets sempre 0 encerrou a edição');
 
       // texto ainda chega ao controller
       await tester.enterText(find.byType(TextField), 'globo');
