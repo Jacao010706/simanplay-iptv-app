@@ -1,6 +1,7 @@
 import '../services/assistindo_service.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/app_config.dart';
 import '../core/modo_tv.dart';
@@ -143,6 +144,21 @@ Widget _hList(String title, List items, Color color, VoidCallback onTap, {bool i
   ]);
 }
 
+// Seta ←/→ no menu de baixo anda entre os itens do próprio menu. Sem isso, a
+// travessia direcional padrão pode pular para um card do conteúdo que está
+// escondido atrás do menu (rolado para baixo) e fica na mesma faixa horizontal.
+// Seta ↑/↓ seguem a travessia padrão, então nada fica preso no menu.
+KeyEventResult _setaLateralNoMenu(KeyEvent e, List<FocusNode> itens) {
+  final k = e.logicalKey;
+  if (k != LogicalKeyboardKey.arrowLeft && k != LogicalKeyboardKey.arrowRight) return KeyEventResult.ignored;
+  final atual = itens.indexWhere((n) => n.hasPrimaryFocus);
+  if (atual < 0) return KeyEventResult.ignored;
+  if (e is KeyUpEvent) return KeyEventResult.handled;
+  final alvo = atual + (k == LogicalKeyboardKey.arrowRight ? 1 : -1);
+  if (alvo >= 0 && alvo < itens.length) itens[alvo].requestFocus();
+  return KeyEventResult.handled;
+}
+
 // ============================================================
 // TEMA 1 — Grade de icones
 // ============================================================
@@ -153,25 +169,33 @@ class _GridLayout extends StatefulWidget {
 }
 class _GridLayoutState extends State<_GridLayout> {
   int _idx = 0;
-  final _navScope = FocusScopeNode(debugLabel: 'BottomNav');
+  // FocusNode (não FocusScopeNode) para não prender o D-pad dentro do menu.
+  final _navFocus = FocusNode(debugLabel: 'BottomNav', canRequestFocus: false, skipTraversal: true);
   bool _navFocado = false;
 
   @override
   void initState() {
     super.initState();
-    _navScope.addListener(_navFocoMudou);
+    _navFocus.addListener(_navFocoMudou);
   }
 
   // canPop do PopScope só é lido no build: reconstrói quando o foco entra/sai do menu.
   void _navFocoMudou() {
-    if (mounted && _navScope.hasFocus != _navFocado) setState(() => _navFocado = _navScope.hasFocus);
+    if (mounted && _navFocus.hasFocus != _navFocado) setState(() => _navFocado = _navFocus.hasFocus);
   }
 
   @override
   void dispose() {
-    _navScope.removeListener(_navFocoMudou);
-    _navScope.dispose();
+    _navFocus.removeListener(_navFocoMudou);
+    _navFocus.dispose();
     super.dispose();
+  }
+
+  // Foca o item ativo do menu pelo índice na ordem de travessia.
+  void _focarMenuAtivo() {
+    final desc = _navFocus.traversalDescendants.toList();
+    if (desc.isEmpty) return;
+    (_idx < desc.length ? desc[_idx] : desc.first).requestFocus();
   }
 
   @override
@@ -187,7 +211,7 @@ class _GridLayoutState extends State<_GridLayout> {
       // Quando o menu já tem o foco (ou fora da TV), comportamento normal.
       canPop: !ModoTv.tv || _navFocado,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && ModoTv.tv) _navScope.requestFocus();
+        if (!didPop && ModoTv.tv) _focarMenuAtivo();
       },
       child: Scaffold(
         backgroundColor: Color(AppConfig.backgroundColor),
@@ -198,8 +222,9 @@ class _GridLayoutState extends State<_GridLayout> {
             IconButton(icon: const Icon(Icons.logout, color: Colors.white54), onPressed: widget.onLogout),
           ]),
         body: screens[_idx],
-        bottomNavigationBar: FocusScope(
-          node: _navScope,
+        bottomNavigationBar: Focus(
+          focusNode: _navFocus,
+          onKeyEvent: (_, e) => _setaLateralNoMenu(e, _navFocus.traversalDescendants.toList()),
           child: NavigationBar(backgroundColor: Color(AppConfig.surfaceColor), selectedIndex: _idx, onDestinationSelected: (i) => setState(() => _idx = i), indicatorColor: p.withValues(alpha: 0.2),
             destinations: [
               NavigationDestination(icon: const Icon(Icons.home_outlined, color: Colors.white54), selectedIcon: Icon(Icons.home, color: p), label: 'Inicio'),
@@ -590,7 +615,9 @@ class _IBOLayout6State extends State<_IBOLayout6> {
         if (!didPop && ModoTv.tv) _navNodes[_idx].requestFocus();
       },
       child: Scaffold(backgroundColor: const Color(0xFF0d0d0d), body: screens[_idx],
-        bottomNavigationBar: Container(decoration: BoxDecoration(color: const Color(0xFF1a1a1a), border: Border(top: BorderSide(color: p.withValues(alpha: 0.3)))),
+        bottomNavigationBar: Focus(canRequestFocus: false, skipTraversal: true,
+          onKeyEvent: (_, e) => _setaLateralNoMenu(e, _navNodes),
+          child: Container(decoration: BoxDecoration(color: const Color(0xFF1a1a1a), border: Border(top: BorderSide(color: p.withValues(alpha: 0.3)))),
           child: SafeArea(child: SizedBox(height: 56, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: navItems.map((item) {
             final i = item['idx'] as int;
             final sel = _idx == i;
@@ -598,7 +625,7 @@ class _IBOLayout6State extends State<_IBOLayout6> {
               Icon(item['icon'] as IconData, color: sel ? p : Colors.white38, size: 22),
               Text(item['label'] as String, style: TextStyle(color: sel ? p : Colors.white38, fontSize: 10)),
             ]));
-          }).toList()))))),
+          }).toList())))))),
     );
   }
 }

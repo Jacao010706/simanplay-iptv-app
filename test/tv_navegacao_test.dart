@@ -6,6 +6,9 @@
 // Bug 2: botão VOLTAR dentro da grade/lista deve mover o foco para o menu de
 //        baixo em vez de sair do app. Um segundo VOLTAR, já com o foco no menu,
 //        segue o comportamento padrão.
+//
+// Bug 3: seta para cima a partir do menu de baixo deve voltar para o conteúdo
+//        (FocusScopeNode prendia o D-pad; substituído por FocusNode).
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +39,39 @@ void _telaTv(WidgetTester tester) {
   tester.view.physicalSize = const Size(1920, 1080);
   tester.view.devicePixelRatio = 2.0;
   addTearDown(tester.view.reset);
+}
+
+// Retorna true se o foco está em algum item do menu de baixo do HomeScreen.
+// Tema 6: itens TvTap com FocusNode(debugLabel: 'NavItem').
+// Tema 1: algum descendente do NavigationBar tem o foco.
+bool focoNoMenu(int tema) {
+  final f = _foco();
+  if (tema == 6) return f?.debugLabel == 'NavItem';
+  return f?.context?.findAncestorWidgetOfExactType<NavigationBar>() != null;
+}
+
+// Monta o HomeScreen com debugTheme dentro de um navigator com observador.
+Future<({GlobalKey<NavigatorState> navKey, _PopObserver obs})> _montarHome(
+    WidgetTester tester, int tema) async {
+  _telaTv(tester);
+  final navKey = GlobalKey<NavigatorState>();
+  final obs = _PopObserver();
+  await tester.pumpWidget(MaterialApp(
+    navigatorKey: navKey,
+    navigatorObservers: [obs],
+    shortcuts: appShortcuts,
+    builder: (c, child) => FocusRing(child: child!),
+    home: const Scaffold(body: Text('raiz')),
+  ));
+  navKey.currentState!.push(MaterialPageRoute<void>(
+    builder: (_) => HomeScreen(
+      session: const AppSession(type: SessionType.simanplay),
+      debugTheme: tema,
+    ),
+  ));
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+  return (navKey: navKey, obs: obs);
 }
 
 void main() {
@@ -227,47 +263,15 @@ void main() {
     setUp(() => ModoTv.tv = true);
     tearDown(() => ModoTv.tv = false);
 
-    bool focoNoMenu(int tema) {
-      if (tema == 6) {
-        final f = _foco();
-        return f?.debugLabel == 'NavItem';
-      }
-      // Tema 1: _navScope é um FocusScopeNode (debugLabel 'BottomNav'); quando
-      // requestFocus() é chamado sem filho previamente focado, o próprio scope
-      // vira primaryFocus — _foco() retorna null nesse caso, por isso checamos
-      // o primaryFocus diretamente.
-      final f = FocusManager.instance.primaryFocus;
-      if (f == null) return false;
-      if (f.debugLabel == 'BottomNav') return true;
-      return f.context?.findAncestorWidgetOfExactType<NavigationBar>() != null;
-    }
-
     for (final tema in [1, 6]) {
       testWidgets('tema $tema: VOLTAR no conteúdo foca o menu; segundo VOLTAR fecha a rota',
           (tester) async {
-        _telaTv(tester);
         final original = FlutterError.onError;
         FlutterError.onError = (d) {
           if (!d.exceptionAsString().contains('overflowed')) original?.call(d);
         };
         try {
-          final navKey = GlobalKey<NavigatorState>();
-          final obs = _PopObserver();
-          await tester.pumpWidget(MaterialApp(
-            navigatorKey: navKey,
-            navigatorObservers: [obs],
-            shortcuts: appShortcuts,
-            builder: (c, child) => FocusRing(child: child!),
-            home: const Scaffold(body: Text('raiz')),
-          ));
-          navKey.currentState!.push(MaterialPageRoute<void>(
-            builder: (_) => HomeScreen(
-              session: const AppSession(type: SessionType.simanplay),
-              debugTheme: tema,
-            ),
-          ));
-          await tester.pump();
-          await tester.pump(const Duration(seconds: 1));
+          final (:navKey, :obs) = await _montarHome(tester, tema);
 
           // Desce para a área de conteúdo (fora do menu)
           await _tecla(tester, LogicalKeyboardKey.arrowDown);
@@ -289,6 +293,80 @@ void main() {
           expect(obs.pops, 1, reason: 'tema $tema: segundo VOLTAR com foco no menu não fez o pop');
           expect(find.byType(HomeScreen), findsNothing);
           expect(find.text('raiz'), findsOneWidget);
+          navKey.toString(); // referência para evitar aviso de unused
+        } finally {
+          FlutterError.onError = original;
+        }
+      });
+    }
+  });
+
+  // ── Bug 3: seta para cima a partir do menu volta para o conteúdo ──────────
+  group('Bug 3 — seta para cima a partir do menu volta ao conteúdo (TV)', () {
+    setUp(() => ModoTv.tv = true);
+    tearDown(() => ModoTv.tv = false);
+
+    for (final tema in [1, 6]) {
+      testWidgets('tema $tema: seta ↑ a partir do menu vai para o conteúdo', (tester) async {
+        final original = FlutterError.onError;
+        FlutterError.onError = (d) {
+          if (!d.exceptionAsString().contains('overflowed')) original?.call(d);
+        };
+        try {
+          final (:navKey, obs: _) = await _montarHome(tester, tema);
+
+          // Foco no conteúdo → VOLTAR → foco no menu
+          await _tecla(tester, LogicalKeyboardKey.arrowDown);
+          await _tecla(tester, LogicalKeyboardKey.arrowDown);
+          await tester.binding.handlePopRoute();
+          await tester.pump(const Duration(milliseconds: 400));
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(focoNoMenu(tema), isTrue, reason: 'pré-condição: foco deveria estar no menu');
+
+          // Seta para cima: sai do menu, vai para o conteúdo
+          await _tecla(tester, LogicalKeyboardKey.arrowUp);
+          expect(focoNoMenu(tema), isFalse,
+              reason: 'tema $tema: seta ↑ não saiu do menu (FocusScope prendeu o D-pad?)');
+          expect(_foco(), isNotNull,
+              reason: 'tema $tema: seta ↑ perdeu o foco completamente');
+          navKey.toString();
+        } finally {
+          FlutterError.onError = original;
+        }
+      });
+
+      testWidgets('tema $tema: seta ←/→ anda entre os itens do menu', (tester) async {
+        final original = FlutterError.onError;
+        FlutterError.onError = (d) {
+          if (!d.exceptionAsString().contains('overflowed')) original?.call(d);
+        };
+        try {
+          final (:navKey, obs: _) = await _montarHome(tester, tema);
+
+          // Foco no menu
+          await _tecla(tester, LogicalKeyboardKey.arrowDown);
+          await _tecla(tester, LogicalKeyboardKey.arrowDown);
+          await tester.binding.handlePopRoute();
+          await tester.pump(const Duration(milliseconds: 400));
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(focoNoMenu(tema), isTrue, reason: 'pré-condição: foco deveria estar no menu');
+
+          final inicial = _foco();
+
+          // Seta para a direita: próximo item do menu
+          await _tecla(tester, LogicalKeyboardKey.arrowRight);
+          expect(focoNoMenu(tema), isTrue,
+              reason: 'tema $tema: seta → saiu do menu ao invés de ir para o próximo item');
+          expect(_foco(), isNot(same(inicial)),
+              reason: 'tema $tema: seta → não andou no menu');
+
+          // Seta para a esquerda: volta ao item inicial
+          await _tecla(tester, LogicalKeyboardKey.arrowLeft);
+          expect(focoNoMenu(tema), isTrue,
+              reason: 'tema $tema: seta ← saiu do menu ao invés de voltar ao item anterior');
+          expect(_foco(), same(inicial),
+              reason: 'tema $tema: seta ← não voltou ao item anterior');
+          navKey.toString();
         } finally {
           FlutterError.onError = original;
         }
