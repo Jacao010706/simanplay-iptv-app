@@ -1,5 +1,6 @@
 import '../services/assistindo_service.dart';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -680,18 +681,21 @@ class _IBO6Home extends StatelessWidget {
 }
 
 
-Widget _buildHomeBanner(Color p, Function(int) onNav) {
+const double _alturaBanner = 220;
+
+/// [altura] menor que a padrão encolhe o conteúdo do banner junto, sem cortar.
+Widget _buildHomeBanner(Color p, Function(int) onNav, {double altura = _alturaBanner}) {
   return Stack(children: [
-    SizedBox(height: 220, width: double.infinity,
+    SizedBox(height: altura, width: double.infinity,
       child: AppConfig.bannerUrl.isNotEmpty
-        ? Image.network(AppConfig.bannerUrl, fit: BoxFit.cover, width: double.infinity, height: 220,
+        ? Image.network(AppConfig.bannerUrl, fit: BoxFit.cover, width: double.infinity, height: altura,
             errorBuilder: (_, __, ___) => Container(color: const Color(0xFF0d0b14)))
         : Container(color: const Color(0xFF0d0b14))),
-    Container(height: 220, width: double.infinity,
+    Container(height: altura, width: double.infinity,
       decoration: const BoxDecoration(gradient: LinearGradient(
         begin: Alignment.topCenter, end: Alignment.bottomCenter,
         colors: [Colors.transparent, Color(0xCC000000), Color(0xFF0d0d0d)]))),
-    SizedBox(height: 220, child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+    SizedBox(height: altura, width: double.infinity, child: FittedBox(fit: BoxFit.scaleDown, child: Column(mainAxisSize: MainAxisSize.min, children: [
       if (AppConfig.useCustomLogo)
         Image.network(AppConfig.logoUrl, height: 70, errorBuilder: (_, __, ___) => Icon(Icons.live_tv, color: p, size: 60))
       else
@@ -708,7 +712,7 @@ Widget _buildHomeBanner(Color p, Function(int) onNav) {
           label: const Text('Filmes', style: TextStyle(color: Colors.white)),
           style: OutlinedButton.styleFrom(side: const BorderSide(color: Colors.white54))),
       ]),
-    ])),
+    ]))),
   ]);
 }
 
@@ -723,19 +727,32 @@ class _HomeTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Color(AppConfig.primaryColor);
+    final tela = MediaQuery.sizeOf(context);
+    // TV ou tela deitada: cards em uma linha e banner com no máximo 40% da altura,
+    // para cards e menu de baixo aparecerem sem rolar.
+    final emLinha = ModoTv.tv || tela.width > tela.height;
+    final cards = [
+      _card(icon: Icons.live_tv, label: 'TV ao Vivo', color: p, onTap: () => onNavigate(1), emLinha: emLinha),
+      _card(icon: Icons.movie, label: 'Filmes', color: const Color(0xFF4b7bff), onTap: () => onNavigate(2), emLinha: emLinha),
+      _card(icon: Icons.video_library, label: 'Series', color: const Color(0xFF00c896), onTap: () => onNavigate(3), emLinha: emLinha),
+      _card(icon: Icons.favorite, label: 'Favoritos', color: const Color(0xFFff6b6b), onTap: () {}, emLinha: emLinha),
+    ];
     return SingleChildScrollView(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _buildHomeBanner(p, onNavigate),
+        _buildHomeBanner(p, onNavigate, altura: emLinha ? math.min(_alturaBanner, tela.height * 0.4) : _alturaBanner),
         Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('O que quer assistir?', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w500)),
         const SizedBox(height: 20),
-        GridView.count(crossAxisCount: 2, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), crossAxisSpacing: 12, mainAxisSpacing: 12, childAspectRatio: 1.5,
-          children: [
-            _card(icon: Icons.live_tv, label: 'TV ao Vivo', color: p, onTap: () => onNavigate(1)),
-            _card(icon: Icons.movie, label: 'Filmes', color: const Color(0xFF4b7bff), onTap: () => onNavigate(2)),
-            _card(icon: Icons.video_library, label: 'Series', color: const Color(0xFF00c896), onTap: () => onNavigate(3)),
-            _card(icon: Icons.favorite, label: 'Favoritos', color: const Color(0xFFff6b6b), onTap: () {}),
-          ]),
+        if (emLinha)
+          SizedBox(height: 110, child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (var i = 0; i < cards.length; i++) ...[
+              if (i > 0) const SizedBox(width: 12),
+              Expanded(child: cards[i]),
+            ],
+          ]))
+        else
+          GridView.count(crossAxisCount: 2, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), crossAxisSpacing: 12, mainAxisSpacing: 12, childAspectRatio: 1.5,
+            children: cards),
         const SizedBox(height: 24),
         Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Color(AppConfig.surfaceColor), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFF2a2538))),
           child: Row(children: [
@@ -750,11 +767,11 @@ class _HomeTab extends StatelessWidget {
     );
   }
 
-  Widget _card({required IconData icon, required String label, required Color color, required VoidCallback onTap}) {
+  Widget _card({required IconData icon, required String label, required Color color, required VoidCallback onTap, required bool emLinha}) {
     return TvTap(onTap: onTap, child: Container(
       decoration: BoxDecoration(color: color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(12), border: Border.all(color: color.withValues(alpha: 0.4))),
       child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Icon(icon, color: color, size: 36), const SizedBox(height: 8),
+        Icon(icon, color: color, size: emLinha ? 32 : 36), const SizedBox(height: 8),
         Text(label, style: TextStyle(color: color, fontSize: 14, fontWeight: FontWeight.w500)),
       ])));
   }
