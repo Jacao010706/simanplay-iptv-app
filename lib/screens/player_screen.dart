@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -7,6 +8,8 @@ import '../core/stream_sources.dart';
 import '../services/epg_service.dart';
 import '../services/recording_service.dart';
 import '../services/assistindo_service.dart';
+import '../services/favoritos_service.dart';
+import '../services/posicao_service.dart';
 import '../widgets/player_controls.dart';
 import '../widgets/record_options.dart';
 
@@ -19,6 +22,12 @@ class PlayerScreen extends StatefulWidget {
   final String? recordName;
   /// Stream id do canal no Xtream: mostra a programacao (EPG) no player
   final String? streamId;
+  /// Filme/episodio: onde gravar a posicao (null = nao grava; ver PosicaoService)
+  final String? chavePosicao;
+  /// Filme/episodio: comeca neste ponto ("Continuar de onde parou")
+  final Duration inicio;
+  /// Id do canal nos favoritos (null = sem botao Favorito)
+  final String? favoritoId;
 
   const PlayerScreen({
     super.key,
@@ -27,13 +36,16 @@ class PlayerScreen extends StatefulWidget {
     this.isLive = false,
     this.recordName,
     this.streamId,
+    this.chavePosicao,
+    this.inicio = Duration.zero,
+    this.favoritoId,
   });
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-class _PlayerScreenState extends State<PlayerScreen> {
+class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver {
   late final Player _player;
   late final VideoController _controller;
   /// Fontes a tentar, em ordem (canal ao vivo: cada URL + o outro formato .ts/.m3u8)
@@ -58,6 +70,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _paused = false;
   DateTime? _pausedAt;
   Timer? _recTick;
+  GravadorPosicao? _gravador;
+  bool _favorito = false;
 
   @override
   void initState() {
@@ -89,7 +103,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _subs.add(_player.stream.error.listen(_onPlayerError));
     _subs.add(_player.stream.position.listen((p) {
       if (p > Duration.zero) _markStarted();
+      _gravador?.atualizar(p, _player.state.duration);
     }));
+    if (!widget.isLive && widget.chavePosicao != null) {
+      _gravador = GravadorPosicao(widget.chavePosicao!);
+      WidgetsBinding.instance.addObserver(this);
+    }
+    if (_temFavorito) {
+      Favoritos.canais().then((ids) {
+        if (mounted) setState(() => _favorito = ids.contains(widget.favoritoId));
+      });
+    }
     _tryPlayUrl(0);
     _startEpg();
     // "Assistindo agora" no painel; se o revendedor encerrar a conexão, o player fecha
@@ -108,6 +132,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (mounted && RecordingService.instance.isRecording) setState(() {});
       });
     }
+  }
+
+  // App minimizado, em segundo plano ou fechando: grava onde parou
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _gravador?.salvar();
+  }
+
+  // Janela do Windows sendo fechada: espera gravar antes de sair
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    await _gravador?.salvar();
+    return AppExitResponse.exit;
+  }
+
+  bool get _temFavorito => widget.favoritoId != null && Favoritos.botoesVisiveis;
+
+  Future<void> _alternarFavorito() async {
+    final ficou = await Favoritos.alternarCanal(widget.favoritoId!);
+    if (mounted) setState(() => _favorito = ficou);
   }
 
   bool get _hasEpg =>
@@ -172,6 +216,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     } else {
       _player.pause();
+      _gravador?.salvar();
       setState(() {
         _paused = true;
         _pausedAt = DateTime.now();
@@ -228,7 +273,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _started = false;
     _openedAt = DateTime.now();
     _player.open(
-      Media(_sources[index]),
+      Media(_sources[index], start: widget.inicio > Duration.zero ? widget.inicio : null),
       play: true,
     );
     // Sem erro e sem imagem em 12 s: considera a fonte falha
@@ -275,6 +320,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Restaura todas as orientações ao sair do player
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    WidgetsBinding.instance.removeObserver(this);
+    _gravador?.encerrar();
     _recTick?.cancel();
     _startTimer?.cancel();
     _epgTick?.cancel();
@@ -303,6 +350,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
               onSeek: widget.isLive ? null : _seek,
               onRecord: widget.recordName == null ? null : _toggleRecording,
               recording: _isRecordingThis,
+              onFavorite: _temFavorito ? _alternarFavorito : null,
+              favorite: _favorito,
               programs: _epg,
               programsLoading: _epgLoading,
               isScheduled: _epg == null ? null : _isScheduled,
