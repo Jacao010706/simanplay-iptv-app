@@ -26,6 +26,8 @@ class PlayerRemoteControls extends StatefulWidget {
     this.onSeek,
     this.onRecord,
     this.recording = false,
+    this.onFavorite,
+    this.favorite = false,
     this.recordingInfo,
     this.programs,
     this.programsLoading = false,
@@ -45,6 +47,9 @@ class PlayerRemoteControls extends StatefulWidget {
   /// null = sem botao de gravar
   final VoidCallback? onRecord;
   final bool recording;
+  /// null = sem botao de favorito
+  final VoidCallback? onFavorite;
+  final bool favorite;
   /// Texto do selo "REC" (null = nao esta gravando este canal)
   final String? recordingInfo;
   /// Programacao do canal ao vivo (null = sem programacao, ex.: filmes;
@@ -69,7 +74,7 @@ class PlayerRemoteControlsState extends State<PlayerRemoteControls> {
   // de forma previsivel em qualquer TV.
   final FocusNode _rootFocus = FocusNode(debugLabel: 'player-root');
   bool _visible = true;
-  String? _selected; // 'back', 'rew', 'play', 'fwd', 'rec', 'guide' ou null
+  String? _selected; // 'back', 'rew', 'play', 'fwd', 'rec', 'guide', 'fav' ou null
   Timer? _hideTimer;
   bool _guideOpen = false;
   int _guideIndex = 0;
@@ -89,6 +94,7 @@ class PlayerRemoteControlsState extends State<PlayerRemoteControls> {
         if (widget.onSeek != null) 'fwd',
         if (widget.onRecord != null) 'rec',
         if (widget.programs != null) 'guide',
+        if (widget.onFavorite != null) 'fav',
       ];
 
   /// Ate 10 programas que ainda nao terminaram (o atual primeiro)
@@ -167,6 +173,9 @@ class PlayerRemoteControlsState extends State<PlayerRemoteControls> {
         break;
       case 'rec':
         widget.onRecord?.call();
+        break;
+      case 'fav':
+        widget.onFavorite?.call();
         break;
       case 'guide':
         _openGuide();
@@ -465,6 +474,13 @@ class PlayerRemoteControlsState extends State<PlayerRemoteControls> {
                 ),
               if (widget.programs != null)
                 _button(id: 'guide', icon: Icons.list_alt, label: 'Programacao'),
+              if (widget.onFavorite != null)
+                _button(
+                  id: 'fav',
+                  icon: widget.favorite ? Icons.star : Icons.star_border,
+                  label: widget.favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos',
+                  color: widget.favorite ? Colors.amber : null,
+                ),
             ]),
           ),
           if (widget.programs != null && !_guideOpen)
