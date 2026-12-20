@@ -14,6 +14,7 @@ import '../models/movie.dart';
 import '../models/series.dart';
 import '../widgets/banner_background.dart';
 import 'device_home_screen.dart';
+import 'favoritos_screen.dart';
 import 'games_today_screen.dart';
 import 'live_tv_screen.dart';
 import 'movies_screen.dart';
@@ -735,7 +736,7 @@ class _HomeTab extends StatelessWidget {
       _card(icon: Icons.live_tv, label: 'TV ao Vivo', color: p, onTap: () => onNavigate(1), emLinha: emLinha),
       _card(icon: Icons.movie, label: 'Filmes', color: const Color(0xFF4b7bff), onTap: () => onNavigate(2), emLinha: emLinha),
       _card(icon: Icons.video_library, label: 'Series', color: const Color(0xFF00c896), onTap: () => onNavigate(3), emLinha: emLinha),
-      _card(icon: Icons.favorite, label: 'Favoritos', color: const Color(0xFFff6b6b), onTap: () {}, emLinha: emLinha),
+      _card(icon: Icons.favorite, label: 'Favoritos', color: const Color(0xFFff6b6b), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FavoritosScreen(session: session))), emLinha: emLinha),
     ];
     return SingleChildScrollView(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -138,6 +138,8 @@ class _GamesTodayScreenState extends State<GamesTodayScreen> {
           isLive: true,
           recordName: ch.name,
           streamId: widget.session.hasXtreamAccess ? ch.id : null,
+          // Em lista M3U a TV ao Vivo usa outros ids (m3u_N): o favorito não apareceria lá
+          favoritoId: widget.session.isXtream ? ch.id : null,
         ),
       ),
     );

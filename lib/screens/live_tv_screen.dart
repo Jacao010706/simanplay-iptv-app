@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../models/app_session.dart';
 import '../models/channel.dart';
 import '../models/category.dart';
@@ -8,6 +7,7 @@ import '../core/app_config.dart';
 import '../core/m3u_service.dart';
 import '../services/xtream_service.dart';
 import '../services/epg_service.dart';
+import '../services/favoritos_service.dart';
 import '../services/recording_service.dart';
 import 'player_screen.dart';
 import 'recordings_screen.dart';
@@ -16,6 +16,46 @@ import '../widgets/janela_detalhes.dart';
 import '../widgets/tv_focus.dart';
 import '../widgets/tv_search_field.dart';
 import '../widgets/record_options.dart';
+
+/// Stream id para a programacao (so canais Xtream; listas M3U nao tem EPG)
+String? epgStreamId(AppSession session, Channel channel) =>
+    session.hasXtreamAccess && !channel.id.startsWith('m3u_') ? channel.id : null;
+
+/// Abre a janela do canal: programação, estrela de favorito, gravar e assistir
+/// (tela TV ao Vivo e Favoritos).
+Future<void> abrirDetalheCanal(BuildContext context,
+    {required Channel channel, required AppSession session, required bool isFav}) {
+  // Janela no meio da tela (cabe inteira na TV; ver JanelaDetalhes)
+  return showDialog(
+    context: context,
+    builder: (_) => _ChannelEpgSheet(
+      channel: channel,
+      session: session,
+      primary: const Color(AppConfig.primaryColor),
+      isFav: isFav,
+      onFavToggle: () => Favoritos.alternarCanal(channel.id),
+      onPlay: () {
+        Navigator.pop(context);
+        Navigator.push(context, MaterialPageRoute(
+          builder: (_) => PlayerScreen(
+            urls: [channel.streamUrl],
+            title: channel.name,
+            isLive: true,
+            recordName: channel.name,
+            streamId: epgStreamId(session, channel),
+            favoritoId: channel.id,
+          ),
+        ));
+      },
+      onGoToRecordings: () {
+        Navigator.pop(context);
+        Navigator.push(context, MaterialPageRoute(
+          builder: (_) => const RecordingsScreen(),
+        ));
+      },
+    ),
+  );
+}
 
 class LiveTvScreen extends StatefulWidget {
   final AppSession session;
@@ -34,13 +74,13 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   String _search = '';
   final _searchCtrl = TextEditingController();
   Set<String> _favoriteIds = {};
-  static const _favsKey = 'sp_favs';
 
   @override
   void initState() {
     super.initState();
     EpgService.instance.useSession(widget.session);
     _loadFavorites().then((_) => _loadContent());
+    Favoritos.mudou.addListener(_loadFavorites); // favorito mudado no player
     // Update UI when recording state changes
     RecordingService.instance.onUpdate = () {
       if (mounted) setState(() {});
@@ -49,27 +89,17 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   @override
   void dispose() {
+    Favoritos.mudou.removeListener(_loadFavorites);
     _searchCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _loadFavorites() async {
-    final prefs = await SharedPreferences.getInstance();
-    final list = prefs.getStringList(_favsKey) ?? [];
-    if (mounted) setState(() => _favoriteIds = list.toSet());
+    final ids = await Favoritos.canais();
+    if (mounted) setState(() => _favoriteIds = ids);
   }
 
-  Future<void> _toggleFavorite(Channel ch) async {
-    final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      if (_favoriteIds.contains(ch.id)) {
-        _favoriteIds.remove(ch.id);
-      } else {
-        _favoriteIds.add(ch.id);
-      }
-    });
-    await prefs.setStringList(_favsKey, _favoriteIds.toList());
-  }
+  Future<void> _toggleFavorite(Channel ch) => Favoritos.alternarCanal(ch.id);
 
   Future<void> _loadContent() async {
     setState(() { _loading = true; _error = null; });
@@ -121,45 +151,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     return base;
   }
 
-  /// Stream id para a programacao (so canais Xtream; listas M3U nao tem EPG)
-  String? _epgStreamId(Channel channel) =>
-      widget.session.hasXtreamAccess && !channel.id.startsWith('m3u_') ? channel.id : null;
+  String? _epgStreamId(Channel channel) => epgStreamId(widget.session, channel);
 
-  void _openPlayer(Channel channel) {
-    Navigator.push(context, MaterialPageRoute(
-      builder: (_) => PlayerScreen(
-        urls: [channel.streamUrl],
-        title: channel.name,
-        isLive: true,
-        recordName: channel.name,
-        streamId: _epgStreamId(channel),
-      ),
-    ));
-  }
-
-  void _showChannelSheet(Channel channel, Color primary) {
-    // Janela no meio da tela (cabe inteira na TV; ver JanelaDetalhes)
-    showDialog(
-      context: context,
-      builder: (_) => _ChannelEpgSheet(
-        channel: channel,
-        session: widget.session,
-        primary: primary,
-        isFav: _favoriteIds.contains(channel.id),
-        onFavToggle: () => _toggleFavorite(channel),
-        onPlay: () {
-          Navigator.pop(context);
-          _openPlayer(channel);
-        },
-        onGoToRecordings: () {
-          Navigator.pop(context);
-          Navigator.push(context, MaterialPageRoute(
-            builder: (_) => const RecordingsScreen(),
-          ));
-        },
-      ),
-    );
-  }
+  void _showChannelSheet(Channel channel, Color primary) => abrirDetalheCanal(context,
+      channel: channel, session: widget.session, isFav: _favoriteIds.contains(channel.id));
 
   @override
   Widget build(BuildContext context) {
