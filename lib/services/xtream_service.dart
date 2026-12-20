@@ -51,6 +51,20 @@ class XtreamService {
         .toList();
   }
 
+  /// Todos os canais em um pedido só (sem o nome da categoria).
+  Future<List<Channel>> getAllLiveStreams() async {
+    final url = '$_baseApiUrl&action=get_live_streams';
+    final response = await http.get(Uri.parse(url));
+    final List data = decodeJson(response);
+    return data
+        .map((e) => Channel.fromXtream(
+              json: Map<String, dynamic>.from(e as Map), host: host,
+              username: username, password: password,
+              categoryName: '',
+            ))
+        .toList();
+  }
+
   Future<List<Category>> getMovieCategories() async {
     final url = '$_baseApiUrl&action=get_vod_categories';
     final response = await http.get(Uri.parse(url));

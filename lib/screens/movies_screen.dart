@@ -4,12 +4,29 @@ import '../models/app_session.dart';
 import '../models/movie.dart';
 import '../models/category.dart';
 import '../core/app_config.dart';
+import '../services/favoritos_service.dart';
+import '../services/posicao_service.dart';
 import '../services/xtream_service.dart';
 import 'player_screen.dart';
+import '../widgets/botao_favorito.dart';
+import '../widgets/dialogo_continuar.dart';
 import '../widgets/grade_capas.dart';
 import '../widgets/janela_detalhes.dart';
 import '../widgets/tv_focus.dart';
 import '../widgets/tv_search_field.dart';
+
+/// Abre a janela de detalhes do filme (tela Filmes e Favoritos).
+Future<void> abrirDetalheFilme(BuildContext context, {required Movie movie, required AppSession session}) {
+  // Janela no meio da tela (cabe inteira na TV; ver _MovieDetailSheet.build)
+  return showDialog(
+    context: context,
+    builder: (_) => _MovieDetailSheet(
+      movie: movie,
+      session: session,
+      primary: const Color(AppConfig.primaryColor),
+    ),
+  );
+}
 
 class MoviesScreen extends StatefulWidget {
   final AppSession session;
@@ -71,17 +88,8 @@ class _MoviesScreenState extends State<MoviesScreen> {
     }).toList();
   }
 
-  void _showMovieDetail(Movie movie) {
-    // Janela no meio da tela (cabe inteira na TV; ver _MovieDetailSheet.build)
-    showDialog(
-      context: context,
-      builder: (_) => _MovieDetailSheet(
-        movie: movie,
-        session: widget.session,
-        primary: Color(AppConfig.primaryColor),
-      ),
-    );
-  }
+  void _showMovieDetail(Movie movie) =>
+      abrirDetalheFilme(context, movie: movie, session: widget.session);
 
   @override
   Widget build(BuildContext context) {
@@ -198,11 +206,20 @@ class _MovieDetailSheet extends StatefulWidget {
 class _MovieDetailSheetState extends State<_MovieDetailSheet> {
   Map<String, dynamic>? _info;
   bool _loading = true;
+  bool _favorito = false;
 
   @override
   void initState() {
     super.initState();
     _loadInfo();
+    Favoritos.ehFilme(widget.session, widget.movie.id).then((v) {
+      if (mounted) setState(() => _favorito = v);
+    });
+  }
+
+  Future<void> _alternarFavorito() async {
+    final ficou = await Favoritos.alternarFilme(widget.session, widget.movie);
+    if (mounted) setState(() => _favorito = ficou);
   }
 
   Future<void> _loadInfo() async {
@@ -224,10 +241,18 @@ class _MovieDetailSheetState extends State<_MovieDetailSheet> {
     try { return utf8.decode(base64.decode(val)); } catch (_) { return val; }
   }
 
-  void _play() {
+  Future<void> _play() async {
+    final chave = PosicaoService.chaveFilme(widget.session, widget.movie.id);
+    final inicio = await perguntarInicio(context, chave: chave, titulo: widget.movie.name);
+    if (inicio == null || !mounted) return;
     Navigator.pop(context);
     Navigator.push(context, MaterialPageRoute(
-      builder: (_) => PlayerScreen(urls: [widget.movie.streamUrl], title: widget.movie.name),
+      builder: (_) => PlayerScreen(
+        urls: [widget.movie.streamUrl],
+        title: widget.movie.name,
+        chavePosicao: chave,
+        inicio: inicio,
+      ),
     ));
   }
 
@@ -256,6 +281,21 @@ class _MovieDetailSheetState extends State<_MovieDetailSheet> {
     final fundoH = (altura * 0.3).clamp(0.0, 180.0);
     Widget capaVazia() => Container(width: capaW, height: capaH, color: const Color(0xFF0d0b14),
         child: const Icon(Icons.movie, color: Colors.white38, size: 36));
+
+    final assistir = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: ElevatedButton.icon(
+        key: const Key('detalhe_filme_assistir'),
+        autofocus: true,
+        onPressed: _play,
+        icon: const Icon(Icons.play_arrow, color: Colors.white),
+        label: const Text('Assistir', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: widget.primary,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+    );
 
     return JanelaDetalhes(
       key: const Key('detalhe_filme'),
@@ -324,20 +364,13 @@ class _MovieDetailSheetState extends State<_MovieDetailSheet> {
           ]),
         ),
       ]),
-      rodape: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
-        child: ElevatedButton.icon(
-          key: const Key('detalhe_filme_assistir'),
-          autofocus: true,
-          onPressed: _play,
-          icon: const Icon(Icons.play_arrow, color: Colors.white),
-          label: const Text('Assistir', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: widget.primary,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        ),
-      ),
+      rodape: !Favoritos.botoesVisiveis
+          ? assistir
+          : Row(children: [
+              Expanded(child: assistir),
+              const SizedBox(width: 10),
+              BotaoFavorito(favorito: _favorito, onPressed: _alternarFavorito),
+            ]),
     );
   }
 

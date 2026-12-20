@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import '../models/app_session.dart';
 import '../models/series.dart';
+import '../services/favoritos_service.dart';
+import '../services/posicao_service.dart';
 import '../services/xtream_service.dart';
 import '../core/app_config.dart';
 import 'player_screen.dart';
+import '../widgets/botao_favorito.dart';
+import '../widgets/dialogo_continuar.dart';
 import '../widgets/tv_focus.dart';
 
 class SeriesDetailScreen extends StatefulWidget {
@@ -35,10 +39,19 @@ class _SeriesDetailScreenState extends State<SeriesDetailScreen> {
   bool _loading = true;
   String? _error;
   int? _selectedSeason;
+  bool _favorito = false;
+
+  Future<void> _alternarFavorito() async {
+    final ficou = await Favoritos.alternarSerie(widget.session, widget.series);
+    if (mounted) setState(() => _favorito = ficou);
+  }
 
   @override
   void initState() {
     super.initState();
+    Favoritos.ehSerie(widget.session, widget.series.id).then((v) {
+      if (mounted) setState(() => _favorito = v);
+    });
     if (widget.debugSeriesInfo != null) {
       _applyInfo(widget.debugSeriesInfo!);
       _loading = false;
@@ -89,7 +102,7 @@ class _SeriesDetailScreenState extends State<SeriesDetailScreen> {
     return const [];
   }
 
-  void _playEpisode(Episode ep) {
+  Future<void> _playEpisode(Episode ep) async {
     if (widget.debugOnPlay != null) {
       widget.debugOnPlay!(ep);
       return;
@@ -99,12 +112,20 @@ class _SeriesDetailScreenState extends State<SeriesDetailScreen> {
       username: widget.session.effectiveXtreamUsername!,
       password: widget.session.effectiveXtreamPassword!,
     );
+    final titulo = '${widget.series.name} · ${ep.title}';
+    // Painel que não manda o id do episódio: não dá para saber de quem é a posição
+    final chave = ep.id.isEmpty ? null : PosicaoService.chaveEpisodio(widget.session, ep.id);
+    final inicio =
+        chave == null ? Duration.zero : await perguntarInicio(context, chave: chave, titulo: titulo);
+    if (inicio == null || !mounted) return;
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => PlayerScreen(
           urls: [url],
-          title: '${widget.series.name} · ${ep.title}',
+          title: titulo,
+          chavePosicao: chave,
+          inicio: inicio,
         ),
       ),
     );
@@ -206,6 +227,10 @@ class _SeriesDetailScreenState extends State<SeriesDetailScreen> {
                       maxLines: 4,
                       overflow: TextOverflow.ellipsis,
                     ),
+                  ],
+                  if (Favoritos.botoesVisiveis) ...[
+                    const SizedBox(height: 14),
+                    BotaoFavorito(favorito: _favorito, onPressed: _alternarFavorito),
                   ],
                   const SizedBox(height: 20),
                 ],
