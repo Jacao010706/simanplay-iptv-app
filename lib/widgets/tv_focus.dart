@@ -22,7 +22,8 @@ class TvTap extends StatelessWidget {
   final bool autofocus;
   final FocusNode? focusNode;
 
-  static bool _isActivateKey(LogicalKeyboardKey k) =>
+  /// Teclas de OK do controle remoto e do teclado.
+  static bool teclaOk(LogicalKeyboardKey k) =>
       k == LogicalKeyboardKey.select ||
       k == LogicalKeyboardKey.enter ||
       k == LogicalKeyboardKey.numpadEnter ||
@@ -36,7 +37,7 @@ class TvTap extends StatelessWidget {
       autofocus: autofocus,
       canRequestFocus: onTap != null,
       onKeyEvent: (node, event) {
-        if (event is KeyDownEvent && _isActivateKey(event.logicalKey) && onTap != null) {
+        if (event is KeyDownEvent && teclaOk(event.logicalKey) && onTap != null) {
           onTap!();
           return KeyEventResult.handled;
         }
